@@ -1,0 +1,318 @@
+"""Read-only host probes for the offline preflight (Windows, macOS, Linux).
+
+Every probe only *reads* system state. Parsers are pure functions so they can be unit-tested on
+any OS with recorded command output. `HostProbes` gathers the raw data; tests replace it.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+import socket
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from .platform_support import IS_MACOS, IS_WINDOWS, lines, powershell, run
+
+INTERNET_TCP_PROBES = [("1.1.1.1", 443), ("8.8.8.8", 53), ("8.8.8.8", 443), ("9.9.9.9", 443),
+                       ("208.67.222.222", 443)]
+DNS_PROBES = ["example.com", "github.com", "ollama.com"]
+VPN_RE = re.compile(r"tailscale|wireguard|zerotier|openvpn|tap-windows|wintun|anyconnect|globalprotect|"
+                    r"fortinet|forticlient|nordlynx|protonvpn|mullvad|cloudflare warp|pangp|juniper|pulse secure",
+                    re.I)
+POSIX_VPN_IF_RE = re.compile(r"^(utun|ipsec|ppp|tun|tap|wg|tailscale|zt)\d*")
+
+
+# ============================================================================ parsers
+def _as_list(data: Any) -> List[Dict[str, Any]]:
+    if data is None:
+        return []
+    return data if isinstance(data, list) else [data]
+
+
+def parse_ps_json(text: str) -> List[Dict[str, Any]]:
+    text = (text or "").strip()
+    return _as_list(json.loads(text)) if text else []
+
+
+def parse_netstat_listeners(text: str, port: int) -> List[str]:
+    """macOS `netstat -an -p tcp`: 'tcp4 0 0 127.0.0.1.11434 *.* LISTEN' -> ['127.0.0.1']."""
+    out = []
+    for line in (text or "").splitlines():
+        cols = line.split()
+        if len(cols) < 6 or not cols[0].startswith("tcp") or cols[-1] != "LISTEN":
+            continue
+        addr, _, p = cols[3].rpartition(".")
+        if p == str(port):
+            out.append("0.0.0.0" if addr == "*" else addr)
+    return sorted(set(out))
+
+
+def parse_ss_listeners(text: str, port: int) -> List[str]:
+    """Linux `ss -Htln`: 'LISTEN 0 4096 127.0.0.1:11434 0.0.0.0:*' -> ['127.0.0.1']."""
+    out = []
+    for line in (text or "").splitlines():
+        cols = line.split()
+        if len(cols) < 4:
+            continue
+        addr, _, p = cols[3].rpartition(":")
+        if p == str(port):
+            out.append(addr.strip("[]").split("%")[0] or "*")
+    return sorted(set(out))
+
+
+def loopback_only(addresses: Iterable[str]) -> bool:
+    addrs = list(addresses)
+    if not addrs:
+        return False
+    for a in addrs:
+        try:
+            if not ipaddress.ip_address(a).is_loopback:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def parse_ifconfig(text: str) -> Dict[str, Dict[str, Any]]:
+    """macOS `ifconfig` -> {iface: {"ipv4": [...], "active": bool, "up": bool}}."""
+    ifaces: Dict[str, Dict[str, Any]] = {}
+    cur = None
+    for line in (text or "").splitlines():
+        m = re.match(r"^([A-Za-z0-9]+): flags=[0-9A-Fa-f]+<([^>]*)>", line)  # flags are hex, e.g. 8a63
+        if m:
+            cur = m.group(1)
+            ifaces[cur] = {"ipv4": [], "active": False, "up": "UP" in m.group(2).split(",")}
+            continue
+        if cur is None:
+            continue
+        s = line.strip()
+        if s.startswith("inet "):
+            ifaces[cur]["ipv4"].append(s.split()[1])
+        elif s.startswith("status:"):
+            ifaces[cur]["active"] = s.split(":", 1)[1].strip() == "active"
+    return ifaces
+
+
+def parse_hardware_ports(text: str) -> Dict[str, str]:
+    """macOS `networksetup -listallhardwareports` -> {device: hardware port name}."""
+    result, port = {}, None
+    for line in (text or "").splitlines():
+        if line.startswith("Hardware Port:"):
+            port = line.split(":", 1)[1].strip()
+        elif line.startswith("Device:") and port:
+            result[line.split(":", 1)[1].strip()] = port
+            port = None
+    return result
+
+
+def parse_arp(text: str) -> List[Dict[str, str]]:
+    """macOS/BSD `arp -an`: '? (10.56.0.10) at 8:0:27:aa:bb:cc on en5 ifscope [ethernet]'."""
+    out = []
+    for line in (text or "").splitlines():
+        m = re.search(r"\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-fA-F:]+|\(incomplete\)) on (\S+)", line)
+        if m and m.group(2) != "(incomplete)":
+            out.append({"ip": m.group(1), "mac": m.group(2), "iface": m.group(3)})
+    return out
+
+
+def parse_ip_neigh(text: str) -> List[Dict[str, str]]:
+    out = []
+    for line in (text or "").splitlines():
+        cols = line.split()
+        if len(cols) >= 5 and "lladdr" in cols and cols[-1] not in ("FAILED", "INCOMPLETE"):
+            out.append({"ip": cols[0], "mac": cols[cols.index("lladdr") + 1], "iface": cols[cols.index("dev") + 1]})
+    return out
+
+
+def lab_neighbors(neighbors: List[Dict[str, str]], subnet: str, own_ips: Iterable[str]) -> List[str]:
+    net = ipaddress.IPv4Network(subnet)
+    own = set(own_ips)
+    found = set()
+    for n in neighbors:
+        try:
+            ip = ipaddress.IPv4Address(n["ip"])
+        except ValueError:
+            continue
+        if ip in net and ip not in (net.network_address, net.broadcast_address) and str(ip) not in own:
+            mac = (n.get("mac") or "").lower().replace("-", ":")
+            if mac in ("ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"):
+                continue
+            found.add(str(ip))
+    return sorted(found, key=ipaddress.IPv4Address)
+
+
+# ============================================================================ network probes
+def tcp_probe(host: str, port: int, timeout: float = 3.0) -> Dict[str, Any]:
+    t0 = time.time()
+    try:
+        socket.create_connection((host, port), timeout=timeout).close()
+        return {"target": f"{host}:{port}", "reachable": True, "elapsed_s": round(time.time() - t0, 2)}
+    except OSError as exc:
+        return {"target": f"{host}:{port}", "reachable": False, "error": exc.__class__.__name__,
+                "elapsed_s": round(time.time() - t0, 2)}
+
+
+def dns_probe(name: str, timeout: float = 5.0) -> Dict[str, Any]:
+    result: Dict[str, Any] = {"name": name, "resolved": False}
+
+    def worker():
+        try:
+            result["addresses"] = sorted({i[4][0] for i in socket.getaddrinfo(name, 443)})
+            result["resolved"] = True
+        except OSError as exc:
+            result["error"] = exc.__class__.__name__
+
+    th = threading.Thread(target=worker, daemon=True)
+    th.start()
+    th.join(timeout)
+    if th.is_alive():
+        result["error"] = "timeout"
+    return result
+
+
+def internet_probe(timeout: float = 3.0) -> Dict[str, Any]:
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        tcp = list(pool.map(lambda hp: tcp_probe(hp[0], hp[1], timeout), INTERNET_TCP_PROBES))
+        dns = list(pool.map(dns_probe, DNS_PROBES))
+    reachable = any(t["reachable"] for t in tcp) or any(d["resolved"] for d in dns)
+    return {"internet_reachable": reachable, "tcp": tcp, "dns": dns}
+
+
+# ============================================================================ host facts
+class ProbeFailed(RuntimeError):
+    """A host query did not run correctly. Never read as "nothing found": the check fails."""
+
+
+def checked(proc, what: str):
+    if proc.returncode != 0:
+        raise ProbeFailed(f"{what} failed (exit {proc.returncode}): {(proc.stderr or '').strip()[:200]}")
+    return proc
+
+
+# "No matching objects" is the only error that means "none"; anything else (e.g. a missing cmdlet) fails.
+PS_NONE_OK = ('try {{ {cmd} }} catch {{ if ($_.FullyQualifiedErrorId -like "CmdletizationQuery_NotFound*") '
+              '{{ exit 0 }} else {{ [Console]::Error.WriteLine($_); exit 3 }} }}')
+
+
+class HostProbes:
+    """Raw, read-only host facts. Each method returns plain data; tests substitute a fake."""
+
+    def internet(self) -> Dict[str, Any]:
+        return internet_probe()
+
+    def listeners(self, port: int) -> List[str]:
+        if IS_WINDOWS:
+            cmd = (f"Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction Stop | "
+                   "Select-Object -ExpandProperty LocalAddress")
+            out = checked(powershell(PS_NONE_OK.format(cmd=cmd)), "Get-NetTCPConnection")
+            return sorted(set(lines(out.stdout)))
+        if IS_MACOS:
+            return parse_netstat_listeners(checked(run(["netstat", "-an", "-p", "tcp"]), "netstat").stdout, port)
+        return parse_ss_listeners(checked(run(["ss", "-Htln"]), "ss").stdout, port)
+
+    def ip_forwarding(self) -> List[str]:
+        """Interfaces (or 'system') that forward IPv4 packets."""
+        if IS_WINDOWS:
+            out = checked(powershell("Get-NetIPInterface -AddressFamily IPv4 -ErrorAction Stop | Where-Object "
+                                     "Forwarding -eq 'Enabled' | Select-Object -ExpandProperty InterfaceAlias"),
+                          "Get-NetIPInterface")
+            return lines(out.stdout)
+        if IS_MACOS:
+            value = checked(run(["sysctl", "-n", "net.inet.ip.forwarding"]), "sysctl").stdout.strip()
+        else:
+            value = Path("/proc/sys/net/ipv4/ip_forward").read_text().strip()  # OSError -> check fails
+        if value not in ("0", "1"):
+            raise ProbeFailed(f"unexpected IP forwarding value {value!r}")
+        return ["system"] if value == "1" else []
+
+    def interfaces(self) -> List[Dict[str, Any]]:
+        """[{name, description, kind: wifi|vpn|ethernet|other, connected, ipv4: [...]}]"""
+        if IS_WINDOWS:
+            ad = parse_ps_json(checked(powershell(
+                "Get-NetAdapter -ErrorAction Stop | Select-Object @{n='Name';e={\"$($_.Name)\"}},"
+                "@{n='Desc';e={\"$($_.InterfaceDescription)\"}},@{n='Status';e={\"$($_.Status)\"}},"
+                "@{n='Media';e={\"$($_.PhysicalMediaType)\"}} | ConvertTo-Json -Compress"), "Get-NetAdapter").stdout)
+            ips = parse_ps_json(checked(powershell(
+                "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Select-Object "
+                "@{n='IP';e={\"$($_.IPAddress)\"}},@{n='Alias';e={\"$($_.InterfaceAlias)\"}} | "
+                "ConvertTo-Json -Compress"), "Get-NetIPAddress").stdout)
+            return windows_interfaces(ad, ips)
+        if IS_MACOS:
+            hw = parse_hardware_ports(checked(run(["networksetup", "-listallhardwareports"]), "networksetup").stdout)
+            return macos_interfaces(parse_ifconfig(checked(run(["ifconfig"]), "ifconfig").stdout), hw)
+        return linux_interfaces(checked(run(["ip", "-4", "-o", "addr", "show"]), "ip addr").stdout,
+                                [p.parent.name for p in Path("/sys/class/net").glob("*/wireless")])
+
+    def neighbors(self) -> List[Dict[str, str]]:
+        if IS_WINDOWS:
+            rows = parse_ps_json(powershell(
+                "Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object "
+                "{ \"$($_.State)\" -in 'Reachable','Stale','Delay','Probe' } | Select-Object "
+                "@{n='ip';e={\"$($_.IPAddress)\"}},@{n='mac';e={\"$($_.LinkLayerAddress)\"}},"
+                "@{n='iface';e={\"$($_.InterfaceAlias)\"}} | ConvertTo-Json -Compress").stdout)
+            return [{"ip": r.get("ip", ""), "mac": r.get("mac", ""), "iface": r.get("iface", "")} for r in rows]
+        if IS_MACOS:
+            return parse_arp(run(["arp", "-an"]).stdout)
+        return parse_ip_neigh(run(["ip", "neigh"]).stdout)
+
+
+def windows_interfaces(adapters: List[Dict[str, Any]], ips: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    by_alias: Dict[str, List[str]] = {}
+    for r in ips:
+        by_alias.setdefault(r.get("Alias", ""), []).append(r.get("IP", ""))
+    out = []
+    for a in adapters:
+        name, desc, media = a.get("Name", ""), a.get("Desc", ""), a.get("Media", "")
+        kind = ("vpn" if VPN_RE.search(f"{name} {desc}") else
+                "wifi" if "802.11" in media or re.search(r"wi-?fi|wireless|wlan", f"{name} {desc}", re.I) else
+                "ethernet" if "802.3" in media else "other")
+        up = a.get("Status") == "Up"
+        out.append({"name": name, "description": desc, "kind": kind, "connected": up, "link": up,
+                    "ipv4": [ip for ip in by_alias.get(name, []) if not ip.startswith("169.254.")]})
+    return out
+
+
+def macos_interfaces(ifaces: Dict[str, Dict[str, Any]], hardware: Dict[str, str]) -> List[Dict[str, Any]]:
+    out = []
+    for name, info in ifaces.items():
+        port = hardware.get(name, "")
+        kind = ("wifi" if re.search(r"wi-?fi|airport", port, re.I) else
+                "vpn" if POSIX_VPN_IF_RE.match(name) else
+                "ethernet" if port else "other")
+        ipv4 = [ip for ip in info["ipv4"] if not ip.startswith(("127.", "169.254."))]
+        connected = bool(ipv4) and (info.get("active") or kind == "vpn")
+        out.append({"name": name, "description": port, "kind": kind, "connected": connected,
+                    "link": bool(info.get("active")), "ipv4": ipv4})
+    return out
+
+
+def linux_interfaces(ip_addr_text: str, wireless: List[str]) -> List[Dict[str, Any]]:
+    ifaces: Dict[str, List[str]] = {}
+    for line in (ip_addr_text or "").splitlines():
+        cols = line.split()
+        if len(cols) >= 4 and cols[2] == "inet":
+            ifaces.setdefault(cols[1], []).append(cols[3].split("/")[0])
+    out = []
+    for name, ips in ifaces.items():
+        if name == "lo":
+            continue
+        kind = "wifi" if name in wireless else "vpn" if POSIX_VPN_IF_RE.match(name) else "ethernet"
+        out.append({"name": name, "description": "", "kind": kind, "connected": bool(ips), "link": bool(ips),
+                    "ipv4": ips})
+    return out
+
+
+def lab_link(interfaces: List[Dict[str, Any]], subnet: str) -> Optional[Tuple[str, str]]:
+    net = ipaddress.IPv4Network(subnet)
+    for i in interfaces:
+        for ip in i["ipv4"]:
+            try:
+                if ipaddress.IPv4Address(ip) in net:
+                    return i["name"], ip
+            except ValueError:
+                continue
+    return None

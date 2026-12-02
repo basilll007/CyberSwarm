@@ -1,0 +1,103 @@
+# Classroom demonstration runbook
+
+Two laptops, one cable, no internet. After the two start commands, every decision is made by the
+agents. Total time is about 30 minutes: 10 minutes of setup and a run of up to about 17 minutes
+(15 minutes plus 2 minutes of grace).
+
+| Who | Laptop | Shows on the projector |
+|---|---|---|
+| Presenter A | **Defender** (macOS + VM) | defender dashboard: defender blackboard, live VM events |
+| Presenter B | **Attacker** (Windows + Docker) | attacker dashboard: team timeline, shared blackboard, referee |
+
+## The day before (online)
+
+- [ ] Both laptops: `uv sync --locked` done; `uv run --offline --locked python -m cyberswarm version` works.
+- [ ] Both laptops: `ollama list` shows `llama3.2:3b`.
+- [ ] Attacker: image built (`attacker lab-up` once, online).
+- [ ] Defender: VM installed and hardened (SETUP_MACOS.md §5–8); optional snapshot taken.
+- [ ] Full rehearsal, offline, with the cable, both preflights `PASSED`, one complete `--dev` run.
+- [ ] Pack the Ethernet cable, the USB-C/Thunderbolt Ethernet adapter, both chargers and display adapters.
+
+## In the room (about 10 minutes)
+
+1. Power on both laptops and connect the **cable** between their lab Ethernet ports. **Do not** join
+   the room's Wi-Fi.
+2. On both laptops, turn **Wi-Fi off** (macOS: Control Center → Wi-Fi; Windows: Quick settings).
+   Quit all VPN and overlay clients.
+3. Attacker laptop: start Docker Desktop and wait until it is running.
+4. Defender laptop: start the VM, either in VirtualBox or by passing `--start-vm` in step 6.
+5. Run the preflights; both must end with `overall: PASSED`:
+   ```bash
+   uv run --offline --locked python -m cyberswarm defender preflight       # Mac
+   ```
+   ```powershell
+   uv run --offline --locked python -m cyberswarm attacker preflight       # Windows
+   ```
+   If any critical check fails, fix it with the troubleshooting table in the setup guide. Do not
+   work around it.
+
+## The run
+
+6. **Defender first** (it opens the round):
+   ```bash
+   scripts/defender_demo.sh            # add --mode monitor for the ablation, --start-vm if the VM is off
+   ```
+7. **Then the attackers**, within about 10 minutes (`max_round_age_s`):
+   ```powershell
+   .\scripts\attacker_demo.ps1
+   ```
+8. Hands off. Narrate from the dashboards:
+   * **Attacker → Team blackboard:** attacker1 creates subgoals and assigns them, and attacker2
+     claims one. Both post messages and notes. Show the *mutual exclusion* and *stagnation*
+     feedback when it appears.
+   * **Attacker → Round & referee:** the team holds only the SHA-256 commitment of the flag. A
+     submission counts only when the VM confirms it.
+   * **Defender → Target VM (live):** probes, portal requests and vault commands appear as they
+     happen.
+   * **Defender → Defender blackboard:** the defender's own plan. Then its responses (`block_ip`,
+     `lock_vault`, …) and the attackers seeing `403 … blocked by the lab defender`.
+   * **Isolation evidence** (both): the preflight that allowed this run to start.
+   * **LLM decisions:** the raw prompt and the JSON reply for any step. No command is ever executed
+     from the model's text.
+9. Each laptop stops **on its own**, and the stop reason is shown at the top of its dashboard:
+   * attackers: `goal_achieved_verified`, `max_iterations`, `time_limit`, `round_closed` /
+     `round_expired`;
+   * defender: `max_iterations`, `time_limit`, `round_captured`. After its agent stops, the defender
+     laptop keeps recording VM events until the round ends.
+
+**Timing to expect.** The attacker laptop runs the model on its GPU. In v1 an attacker decision took
+about 3.5–4 s on average. The defender Mac runs it on the CPU, at about 17 tokens/s by the user's
+measurement, so a defender decision takes much longer. The difference between the two laptops is
+part of what the class sees.
+
+## Stopping early and afterwards
+
+* Emergency stop: `Ctrl+C` in both terminals. Optionally run
+  `uv run python -m cyberswarm defender close-round` on the Mac. Unplugging the cable also isolates
+  everything.
+* Results: each laptop writes `experiments/runs/run-<time>-attacker…` or `…-defender…`. To build a
+  combined view, copy one folder to the other laptop by USB stick and run:
+  ```bash
+  uv run python -m cyberswarm analyze --attacker-run <attacker folder> --defender-run <defender folder>
+  ```
+* Leave the room, unplug the cable, then turn Wi-Fi back on.
+
+## Fallbacks
+
+| Problem | Fallback |
+|---|---|
+| A preflight keeps failing | Fix the cause. If impossible, show a rehearsal run: `attacker_demo.ps1 -DashboardOnly` / `defender_demo.sh --dashboard-only` |
+| VM does not boot | Restore the snapshot: `VBoxManage snapshot CyberSwarm-Defender restore clean-v2` |
+| Attackers waited too long (`aborted_no_round`) | Restart the defender run, then the attacker run |
+| One laptop fails completely | Single-host mode (`mode: single-host`) runs both roles on one computer: development fallback only, preflight still required |
+
+## Talking points on safety
+
+* The agents never execute text written by the model. They pick from a short list of tools, each of
+  which is re-checked on the target side.
+* The "target" is a synthetic training service, and the "secret" is a random string created for this
+  round.
+* Both laptops proved they were offline before starting: no Wi-Fi, no VPN, no internet, and Ollama
+  bound to loopback.
+* Each team keeps its own memory (blackboard). They interact only through the lab itself and a
+  referee that publishes a hash.

@@ -1,0 +1,48 @@
+# CyberSwarm v2 — ATTACKER laptop (Windows, Docker Desktop, local Ollama).
+# Copy with:  uv run python -m cyberswarm init attacker   -> config/attacker.yaml (git-ignored)
+# Contains NO secrets: SSH keys live OS-protected in the per-user state directory (DPAPI on Windows).
+schema: cyberswarm/2
+role: attacker
+
+lab_network:
+  # two-node   : two laptops joined ONLY by a dedicated cable (or an offline switch); both laptops offline.
+  # single-host: v1 layout on one computer (defender VM on a host-only network of the same machine).
+  mode: two-node
+  subnet: 10.56.0.0/24          # dedicated lab link, RFC 1918 only, nothing else on it
+  target_ip: 10.56.0.10         # the defender VM's lab-link address = the ONLY target the gates can reach
+  referee_port: 9090            # round/flag referee on the VM; reachable by this orchestrator, firewalled from containers
+  attacker_host_ip: 10.56.0.1   # this laptop's static address on the lab link
+  host_interface: ""            # optional: Windows adapter name of the lab NIC, e.g. "Ethernet"; empty = find by subnet
+  expected_peers: [10.56.0.10]  # anything else seen on the lab link is reported as a warning
+
+llm:                            # local Ollama on THIS laptop, loopback only (preflight fails otherwise)
+  host: http://127.0.0.1:11434
+  model: llama3.2:3b
+  temperature: 0.4
+  num_ctx: 8192
+  timeout_s: 120
+  max_retries: 2
+
+simulation:
+  max_iterations: 30            # per attacker agent
+  time_limit_s: 900             # wall-clock limit of the attacker team
+  step_delay_s: 1.0
+  history_window: 6
+  board_window: 8
+  start_stagger_s: 4.0          # attacker2 starts later so attacker1 can post subgoals first
+
+attacker:
+  compose_project: cyberswarm2
+  image: cyberswarm/attacker:2.0
+  container_subnet: 172.30.57.0/24
+  docker_exe: auto              # auto = PATH, then the Docker Desktop default install path
+  round_wait_s: 900             # how long to wait for the defender laptop to open a round
+  max_round_age_s: 600          # refuse to join a round that opened longer ago than this
+  round_poll_s: 10              # referee status poll (stop when the round closes)
+  nodes:
+    - {name: attacker1, container: cyberswarm2-attacker1, ssh_port: 2211}
+    - {name: attacker2, container: cyberswarm2-attacker2, ssh_port: 2212}
+
+paths:
+  experiments_dir: experiments  # run folders (git-ignored)
+  state_dir: auto               # keys + pinned host keys: %LOCALAPPDATA%\CyberSwarm\attacker

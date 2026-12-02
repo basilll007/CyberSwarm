@@ -1,0 +1,60 @@
+# Testing
+
+```bash
+uv run python -m pytest -q                 # default: unit + in-process two-laptop tests (any OS)
+uv run python -m pytest -m attacker_node   # live: Windows attacker laptop
+uv run python -m pytest -m defender_node   # live: macOS defender laptop
+uv run python -m pytest -m two_node        # live: BOTH laptops on the lab cable
+uv run python scripts/audit_publication.py # publication audit (also in CI)
+```
+
+Live tests read the laptop's own `config/<role>.yaml` and skip when it is missing. CI
+(`.github/workflows/tests.yml`) runs the default suite and the audit on Windows, macOS (Intel and
+Apple silicon) and Ubuntu.
+
+## What runs where
+
+| Test module | What it proves | Needs |
+|---|---|---|
+| `test_blackboard.py`, `test_tools.py`, `test_scaffolding.py` | blackboard structure and concurrency, argument validation, coordination guardrails | any OS |
+| `test_gates_and_service.py` | real gate code vs the real lab service: denials, full hint chain, defender responses, **referee** (commitment only, capture once, rate limit, close/expiry), game content identical to v1 | any OS |
+| `test_attacker_team.py` | attacker agent loop: VM-confirmed flag stops the team; wrong flags never reach the VM; time limit; no scripted fallback | any OS |
+| `test_two_node_inprocess.py` | **both orchestrators concurrently** against the real service + referee: capture stops both on their own criteria, defender protection + expiry, early round close stops attackers, blocks visible across laptops, no-round abort, failed preflight starts nothing, watchdog fails closed | any OS |
+| `test_preflight.py` | fail-closed decisions with simulated hosts: internet, Wi-Fi, VPN, forwarding, Ollama binding, laptop SSH server, lab link, container leaks, VM NIC policy, VM lockdown | any OS |
+| `test_hostchecks.py` | parsers on recorded Windows / macOS / Linux command output | any OS |
+| `test_config.py` | unsafe configurations rejected (public or CGNAT nets, remote LLM, protected VM, overlapping nets, …) | any OS |
+| `test_security_components.py` | verifier, egress policy, gate quoting, AES-GCM keystore (any OS), DPAPI keystore (Windows), Keychain backend (macOS), LLM retries | any OS (+ OS-specific) |
+| `test_lab_assets.py` | firewall rule order, compose/env coverage, container setup fails closed, `labctl` argument validation, `vm_setup.sh` content + `bash -n` | any OS (bash optional) |
+| `test_lockfile.py` | every locked package has a binary wheel for Windows x64 **and Intel macOS**; verified pins | any OS |
+| `test_dashboard.py` | attacker and defender dashboards render completed and live runs | any OS |
+| `test_review_fixes.py` | findings of the independent security review: round closed as `aborted` on any failure after reset, no action after a stop, vault refuses after the round, no double/late capture, CLI overrides re-validated, single-host needs a host-only adapter, ufw default policies verified, failed host queries fail, `vm_setup.sh` checks before changing, SSH requests never re-sent | any OS |
+| `test_publication_audit.py` | the audit finds planted keys/tokens/flags/logs/personal terms; the repository has no blocking finding | any OS |
+| `test_live_nodes.py` `-m attacker_node` | local Ollama decides; container gates over SSH refuse a shell; container firewall present; Ollama loopback-only | **Windows attacker laptop** |
+| `test_live_nodes.py` `-m defender_node` | local Ollama decides; VM gate refuses a shell; VM running, NICs isolated, locked down, cannot reach the internet or Ollama | **macOS defender laptop** |
+| `test_live_nodes.py` `-m two_node` | full attacker and defender preflights pass; referee reachable from the orchestrator but not from containers | **both laptops + cable** |
+
+## Live validation checklist (both laptops)
+
+Run this once after setting up the hardware, offline and with the cable connected.
+
+1. Mac: `uv run python -m pytest -m "defender_node or two_node" -q` → all pass.
+2. Windows: `uv run python -m pytest -m "attacker_node or two_node" -q` → all pass.
+3. Mac: `scripts/defender_demo.sh --dev --max-iterations 5 --time-limit 240`
+4. Windows: `.\scripts\attacker_demo.ps1 -Dev -MaxIterations 5 -TimeLimit 200`
+5. Check: both dashboards show the same round id. The attacker side stops with its own reason, and
+   the defender's round ends with `expired`/`closed` (or `captured`). The defender's VM log contains
+   `round_fetch` events from the attacker laptop and no other source address.
+6. Negative checks (each must make preflight FAIL):
+   * turn Wi-Fi on → `host_offline`/`wifi_disconnected`;
+   * set Ollama to listen on all interfaces → `ollama_listener_loopback_only`;
+   * unplug the cable → `lab_nic_link` (Mac) / `target_is_cyberswarm_lab` (Windows).
+
+Dev runs land in `experiments/dev_runs/` and are never reported.
+
+## Results recorded for this release
+
+| Where | Command | Result |
+|---|---|---|
+| Windows (development machine) | `uv run python -m pytest -q` | see `docs/TEST_RESULTS.md` |
+| Intel macOS | — | pending the live checklist above |
+| Both laptops (`two_node`) | — | pending the live checklist above |

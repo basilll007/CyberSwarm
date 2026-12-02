@@ -1,0 +1,29 @@
+# ---- machine-local state: never publish -------------------------------------------
+config/attacker.yaml
+config/defender.yaml
+.publication-denylist
+experiments/
+# keys, pinned host keys and compose env live outside the repo (per-user state dir);
+# these patterns are a second line of defence
+*.dpapi
+*.aesgcm
+*.key
+*.pem
+*.env
+.env
+known_hosts
+*authorized_line
+# run artefacts
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.jsonl
+# tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

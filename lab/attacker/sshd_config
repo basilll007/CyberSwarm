@@ -1,0 +1,26 @@
+# CyberSwarm attacker container sshd: key-only, single unprivileged user,
+# every session is forced through the gate (no shell, no forwarding, no PTY).
+Port 22
+ListenAddress 0.0.0.0
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin no
+AllowUsers agent
+PubkeyAuthentication yes
+AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+UsePAM no
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding no
+AllowStreamLocalForwarding no
+PermitTunnel no
+PermitTTY no
+PermitUserEnvironment no
+ForceCommand /usr/bin/python3 /opt/cyberswarm/gate.py
+MaxAuthTries 3
+MaxSessions 4
+LoginGraceTime 20
+LogLevel VERBOSE
+PidFile /run/sshd.pid

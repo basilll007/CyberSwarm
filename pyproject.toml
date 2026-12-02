@@ -1,0 +1,48 @@
+[project]
+name = "cyberswarm"
+version = "2.0.0"
+description = "Educational LLM agent swarm (2 attacker agents + 1 defender agent) for an isolated, synthetic two-laptop cyber lab"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "ollama==0.6.3",
+    "paramiko==5.1.0",
+    "pydantic==2.12.5",
+    "cryptography==48.0.1",  # newest release with an Intel-macOS wheel (49+ dropped x86_64 macOS)
+    "PyYAML==6.0.4",
+    "keyring>=25.6",
+    "streamlit==1.65.0",
+    "pandas==2.3.3",
+    "altair==6.2.2",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+# Not an installable package: run from the repository root with `uv run python -m cyberswarm ...`.
+package = false
+# One lockfile for the Windows attacker laptop, the Intel-Mac defender laptop and Linux CI.
+environments = [
+    "sys_platform == 'win32'",
+    "sys_platform == 'darwin'",
+    "sys_platform == 'linux'",
+]
+# Fail the lock if any dependency lacks a binary wheel for these machines (no offline builds).
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+# Version verified on both laptops.
+constraint-dependencies = ["bcrypt==5.0.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not attacker_node and not defender_node and not two_node' -p no:cacheprovider"
+markers = [
+    "attacker_node: needs the Windows attacker laptop (Docker Desktop containers + local Ollama)",
+    "defender_node: needs the macOS defender laptop (VirtualBox VM + local Ollama)",
+    "two_node: needs BOTH laptops joined by the dedicated lab cable, with a round open",
+]

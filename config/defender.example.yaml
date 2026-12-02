@@ -1,0 +1,49 @@
+# CyberSwarm v2 — DEFENDER laptop (Intel macOS, VirtualBox Ubuntu VM, local Ollama).
+# Copy with:  uv run python -m cyberswarm init defender   -> config/defender.yaml (git-ignored)
+# Contains NO secrets: SSH keys live encrypted in the per-user state directory, the wrapping key in
+# the macOS login Keychain.
+schema: cyberswarm/2
+role: defender
+
+lab_network:
+  mode: two-node
+  subnet: 10.56.0.0/24          # dedicated lab link (cable between the laptops)
+  target_ip: 10.56.0.10         # the VM's lab-link address (bridged adapter)
+  referee_port: 9090
+  attacker_host_ip: 10.56.0.1   # used only to prove the VM cannot reach the attacker laptop's Ollama
+
+llm:                            # local Ollama on THIS laptop, loopback only
+  host: http://127.0.0.1:11434
+  model: llama3.2:3b
+  temperature: 0.4
+  num_ctx: 8192
+  timeout_s: 300                # CPU inference (~17 tok/s measured on the i7-1068NG7) is slower than the GPU side
+  max_retries: 2
+
+simulation:
+  max_iterations: 30            # defender decisions
+  time_limit_s: 900             # defender wall-clock limit; the round stays open time_limit_s + round_grace_s
+  step_delay_s: 1.0
+  defender_mode: active         # active (monitor + respond) | monitor (ablation: no response tools)
+  history_window: 6
+  board_window: 8
+
+defender:
+  round_grace_s: 120            # extra time the round stays open after the defender's own time limit
+  round_poll_s: 5
+  log_mirror_s: 5               # VM service log copied to the run folder for the live dashboard
+  vboxmanage_exe: auto          # read-only queries (showvminfo); CyberSwarm never changes VM settings
+  protected_vms: []             # VMs CyberSwarm must never touch, e.g. a course VM
+  vm:
+    name: CyberSwarm-Defender
+    mgmt_subnet: 192.168.56.0/24  # VirtualBox host-only network: management plane only
+    mgmt_ip: 192.168.56.101
+    host_mgmt_ip: 192.168.56.1    # this Mac's address on the host-only network (SSH keys are bound to it)
+    ssh_port: 22
+    user: labadmin
+    lab_dir: /home/labadmin/cyberswarm-lab-v2
+    bridge_interface: en5         # macOS device of the dedicated lab NIC (USB-C/Thunderbolt Ethernet), never Wi-Fi
+
+paths:
+  experiments_dir: experiments
+  state_dir: auto               # ~/Library/Application Support/CyberSwarm/defender

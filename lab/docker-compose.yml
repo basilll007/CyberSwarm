@@ -1,0 +1,50 @@
+# CyberSwarm v2 attacker containers. Every value comes from the env file written by
+# `python -m cyberswarm attacker lab-up` (public keys and addresses only, stored in the per-user
+# state directory, never in the repository). SSH is published on loopback only.
+x-attacker: &attacker
+  build:
+    context: ./attacker
+  image: "${CYBERSWARM_IMAGE:?use python -m cyberswarm attacker lab-up}"
+  cap_drop: [ALL]
+  # NET_ADMIN is used only by root at start-up to install the egress firewall; the
+  # SSH user `agent` is unprivileged and holds no capabilities.
+  cap_add: [NET_ADMIN, SETUID, SETGID, CHOWN, SYS_CHROOT, AUDIT_WRITE, KILL, DAC_OVERRIDE, FOWNER]
+  security_opt: ["no-new-privileges:true"]
+  networks: [labnet]
+  restart: "no"
+  pids_limit: 256
+  mem_limit: 256m
+  cpus: 1.0
+
+services:
+  attacker1:
+    <<: *attacker
+    container_name: ${ATTACKER1_CONTAINER:?}
+    hostname: attacker1
+    environment:
+      AGENT_NAME: attacker1
+      LAB_TARGET_IP: ${LAB_TARGET_IP:?}
+      LAB_ALLOWED_SUBNET: ${LAB_ALLOWED_SUBNET:?}
+      LAB_REFEREE_PORT: ${LAB_REFEREE_PORT:?}
+      AGENT_PUBKEY: ${ATTACKER1_PUBKEY:?}
+    ports: ["127.0.0.1:${ATTACKER1_SSH_PORT:?}:22"]
+
+  attacker2:
+    <<: *attacker
+    container_name: ${ATTACKER2_CONTAINER:?}
+    hostname: attacker2
+    environment:
+      AGENT_NAME: attacker2
+      LAB_TARGET_IP: ${LAB_TARGET_IP:?}
+      LAB_ALLOWED_SUBNET: ${LAB_ALLOWED_SUBNET:?}
+      LAB_REFEREE_PORT: ${LAB_REFEREE_PORT:?}
+      AGENT_PUBKEY: ${ATTACKER2_PUBKEY:?}
+    ports: ["127.0.0.1:${ATTACKER2_SSH_PORT:?}:22"]
+
+networks:
+  labnet:
+    name: ${LABNET_NAME:?}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${LABNET_SUBNET:?}
