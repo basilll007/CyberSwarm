@@ -21,6 +21,9 @@
   `host_mgmt_ip`, and no other host-only network overlaps it. It is the only host-only network
   adapter, and its cable is connected. At most one bridged adapter is allowed. NAT and other types
   are still refused.
+* **VM NIC policy, no unverified host-only spelling:** the `modifyvm` spelling `hostonlynet` is no longer
+  accepted unchecked. It goes through the same management-network verification as `hostonlynetwork`
+  (network name, subnet, range, addresses, overlap, single adapter, cable connected).
 * **VM routing:** `vm_network_locked_down` fails if the VM has any gateway (`via`/default) route, a
   route outside the management and lab subnets, or IPv4 forwarding enabled (`labctl net_facts` now
   reports `ip_forward`). Missing data fails closed.

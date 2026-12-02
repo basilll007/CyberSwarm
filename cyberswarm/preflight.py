@@ -377,7 +377,7 @@ class DefenderPreflight(BasePreflight):
         from .defender_lab import mgmt_network_problems
         info = self.vm_info()
         mgmt_problems = None
-        if any(v == "hostonlynetwork" for k, v in info.items() if k.startswith("nic")):
+        if any(v in ("hostonlynetwork", "hostonlynet") for k, v in info.items() if k.startswith("nic")):
             mgmt_problems = mgmt_network_problems(self.lab.hostonly_networks(), self.vm.mgmt_network,
                                                   self.vm.mgmt_subnet, self.vm.mgmt_ip, self.vm.host_mgmt_ip)
         ok, summary, nics = vm_nic_policy(info, self.cfg.lab_network.mode, self.vm.bridge_interface,

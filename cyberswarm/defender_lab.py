@@ -283,12 +283,13 @@ def mgmt_network_problems(nets: Optional[Dict[str, Dict[str, str]]], name: str, 
 
 def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_devices: List[str],
                   mgmt_network: str = "", mgmt_problems: Optional[List[str]] = None):
-    """Return (ok, summary, nics). Allowed: none/hostonly/hostonlynet/intnet; in two-node mode also a
+    """Return (ok, summary, nics). Allowed: none/hostonly/intnet; in two-node mode also a
     bridged adapter, but only onto the configured dedicated lab NIC (never Wi-Fi). NAT is never allowed.
-    A VirtualBox 7 host-only *network* adapter ("hostonlynetwork") is allowed only on the configured
+    A VirtualBox 7 host-only *network* adapter ("hostonlynetwork", or its modifyvm spelling "hostonlynet")
+    is allowed only on the configured
     management network, only when `mgmt_problems` (see mgmt_network_problems) is an empty list, only
     once, and only with its cable connected."""
-    allowed = {"none", "hostonly", "hostonlynet", "intnet", "null"}
+    allowed = {"none", "hostonly", "intnet", "null"}
     nics = {k: v for k, v in info.items() if re.fullmatch(r"nic\d+", k)}
     problems = []
     for key, kind in nics.items():
@@ -296,7 +297,7 @@ def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_d
         if kind in allowed:
             continue
         # VirtualBox 7 on macOS reports a host-only *network* (vmnet) adapter as "hostonlynetwork".
-        if kind == "hostonlynetwork":
+        if kind in ("hostonlynetwork", "hostonlynet"):
             net = info.get(f"hostonly-network{idx}", "")
             if not mgmt_network or net != mgmt_network:
                 problems.append(f"{key} on host-only network '{net}' (only '{mgmt_network}' is allowed)")
@@ -317,7 +318,7 @@ def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_d
             continue
         problems.append(f"{key}={kind} is not allowed")
     active = {k: v for k, v in nics.items() if v not in ("none", "null")}
-    mgmt = [k for k, v in active.items() if v == "hostonlynetwork"]
+    mgmt = [k for k, v in active.items() if v in ("hostonlynetwork", "hostonlynet")]
     if len(mgmt) > 1:
         problems.append(f"more than one host-only network adapter: {mgmt}")
     if mode == "two-node" and len([v for v in active.values() if v == "bridged"]) > 1:

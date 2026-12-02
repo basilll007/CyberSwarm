@@ -221,9 +221,12 @@ MAC_VM_INFO = {"VMState": "running", "nic1": "hostonlynetwork", "hostonly-networ
                "cableconnected2": "on", "nic3": "none", "nic4": "none"}
 
 
+MGMT_NIC1 = {"nic1": "hostonlynetwork", "hostonly-network1": "cyberswarm-mgmt", "cableconnected1": "on"}
+
+
 class FakeDefenderLab:
     def __init__(self, info=None, facts=None, iso=None, nets=None):
-        self.info = info or {"VMState": "running", "nic1": "hostonlynet", "nic2": "bridged",
+        self.info = info or {"VMState": "running", **MGMT_NIC1, "nic2": "bridged",
                              "bridgeadapter2": "en5: USB 10/100/1000 LAN", "nic3": "none"}
         self.facts = facts or {"interfaces": {"enp0s3": ["192.168.56.101/24"], "enp0s8": ["10.56.0.10/24"]},
                                "default_route": False, "ufw_enabled": True, "ip_forward": "0",
@@ -272,9 +275,9 @@ def test_clean_defender_passes(tmp_path, no_ollama_http):
 
 @pytest.mark.parametrize("lab,failing", [
     (FakeDefenderLab(info={"VMState": "running", "nic1": "nat"}), "vm_virtual_nics_isolated"),
-    (FakeDefenderLab(info={"VMState": "running", "nic1": "hostonlynet", "nic2": "bridged",
+    (FakeDefenderLab(info={"VMState": "running", **MGMT_NIC1, "nic2": "bridged",
                            "bridgeadapter2": "en0: Wi-Fi"}), "vm_virtual_nics_isolated"),
-    (FakeDefenderLab(info={"VMState": "poweroff", "nic1": "hostonlynet"}), "vm_running"),
+    (FakeDefenderLab(info={"VMState": "poweroff", **MGMT_NIC1}), "vm_running"),
     (FakeDefenderLab(facts={"interfaces": {"enp0s8": ["10.56.0.10/24"]}, "default_route": True, "ufw_enabled": True}),
      "vm_network_locked_down"),
     (FakeDefenderLab(facts={"interfaces": {"enp0s8": ["10.56.0.10/24"]}, "default_route": False, "ufw_enabled": False}),
@@ -319,7 +322,7 @@ def test_defender_fails_closed_when_lab_adapter_absent(tmp_path, no_ollama_http)
 
 
 def test_vm_bridged_onto_non_physical_lab_nic_is_not_isolated(tmp_path, no_ollama_http):
-    lab = FakeDefenderLab(info={"VMState": "running", "nic1": "hostonlynet", "nic2": "bridged",
+    lab = FakeDefenderLab(info={"VMState": "running", **MGMT_NIC1, "nic2": "bridged",
                                 "bridgeadapter2": "en5: "})
     r = defender_report(tmp_path, lab=lab, probes=FakeProbes(interfaces=[dict(MAC_IFS[0]), T2_IBRIDGE]))
     assert not by_name(r)["vm_virtual_nics_isolated"]["passed"]
@@ -330,7 +333,16 @@ def test_vm_bridged_onto_non_physical_lab_nic_is_not_isolated(tmp_path, no_ollam
 def test_vm_nic_policy_table():
     assert vm_nic_policy({"nic1": "hostonly", "nic2": "none"}, "single-host", "", [])[0]
     assert not vm_nic_policy({"nic1": "bridged", "bridgeadapter1": "en5: USB"}, "single-host", "en5", [])[0]
-    assert vm_nic_policy({"nic1": "hostonlynet", "nic2": "bridged", "bridgeadapter2": "en5: USB"}, "two-node", "en5", [])[0]
+    assert vm_nic_policy({**MGMT_NIC1, "nic2": "bridged", "bridgeadapter2": "en5: USB"}, "two-node", "en5", [],
+                         "cyberswarm-mgmt", [])[0]
+    # the modifyvm spelling "hostonlynet" gets exactly the same verification, never a free pass
+    bare = {"nic1": "hostonlynet", "nic2": "bridged", "bridgeadapter2": "en5: USB"}
+    assert not vm_nic_policy(bare, "two-node", "en5", [])[0]
+    assert not vm_nic_policy(bare, "two-node", "en5", [], "cyberswarm-mgmt", [])[0]       # unnamed, no cable
+    assert not vm_nic_policy({**bare, "hostonly-network1": "cyberswarm-mgmt", "cableconnected1": "on"},
+                             "two-node", "en5", [], "cyberswarm-mgmt", ["wrong subnet"])[0]
+    assert vm_nic_policy({**bare, "hostonly-network1": "cyberswarm-mgmt", "cableconnected1": "on"},
+                         "two-node", "en5", [], "cyberswarm-mgmt", [])[0]
     assert not vm_nic_policy({"nic1": "natnetwork"}, "two-node", "en5", [])[0]
     # VirtualBox 7.2 on macOS (recorded): host-only network adapters are reported as "hostonlynetwork"
     mac = {"nic1": "hostonlynetwork", "hostonly-network1": "cyberswarm-mgmt", "cableconnected1": "on",
