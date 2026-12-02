@@ -149,6 +149,12 @@ class AttackerSection(BaseModel):
         return self
 
 
+# Device names that can never be the dedicated physical lab NIC (bridges, tunnels, Apple-internal and
+# hypervisor interfaces). Preflight additionally verifies the device is a real Ethernet hardware port.
+VIRTUAL_NIC_NAME_RE = re.compile(r"^(lo|bridge|utun|ipsec|ppp|tun|tap|wg|awdl|llw|ap\d|anpi|gif|stf|vmenet|vboxnet|"
+                                 r"feth|vlan|bond|docker|veth|virbr|br-|zt|tailscale)", re.I)
+
+
 class DefenderVM(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -159,6 +165,14 @@ class DefenderVM(BaseModel):
     user: str
     lab_dir: str
     bridge_interface: str = ""
+
+    @field_validator("bridge_interface")
+    @classmethod
+    def _bridge_interface(cls, v: str) -> str:
+        if v and VIRTUAL_NIC_NAME_RE.match(v):
+            raise ValueError(f"bridge_interface {v!r} is a virtual/bridge/tunnel interface; it must be the dedicated "
+                             "physical Ethernet adapter (see networksetup -listallhardwareports)")
+        return v
 
     @field_validator("name")
     @classmethod

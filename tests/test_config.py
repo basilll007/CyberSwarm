@@ -59,6 +59,10 @@ def test_defender_protected_vm_can_never_be_used(tmp_path):
     {"bridge_interface": ""},                                                                 # no lab NIC in two-node
     {"user": "root; rm"},
     {"lab_dir": "/home/x/../etc"},
+    {"bridge_interface": "bridge0"},                                                          # Thunderbolt Bridge
+    {"bridge_interface": "bridge100"},                                                        # VirtualBox/vmnet bridge
+    {"bridge_interface": "utun3"}, {"bridge_interface": "awdl0"}, {"bridge_interface": "anpi0"},
+    {"bridge_interface": "vmenet0"}, {"bridge_interface": "ap1"}, {"bridge_interface": "lo0"},
 ])
 def test_defender_vm_rules(tmp_path, vm):
     base = {"name": "CyberSwarm-Defender", "mgmt_subnet": "192.168.56.0/24", "mgmt_ip": "192.168.56.101",

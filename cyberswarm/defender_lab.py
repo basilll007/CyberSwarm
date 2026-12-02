@@ -230,6 +230,10 @@ def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_d
         idx = key[3:]
         if kind in allowed:
             continue
+        # VirtualBox 7 on macOS reports a host-only *network* (vmnet) adapter as "hostonlynetwork"
+        # together with hostonly-network<N>; accept it only when that network is named.
+        if kind == "hostonlynetwork" and info.get(f"hostonly-network{idx}"):
+            continue
         if kind == "bridged" and mode == "two-node":
             adapter = info.get(f"bridgeadapter{idx}", "")
             dev = adapter.split(":", 1)[0].strip()

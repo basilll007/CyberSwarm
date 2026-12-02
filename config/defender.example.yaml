@@ -42,7 +42,8 @@ defender:
     ssh_port: 22
     user: labadmin
     lab_dir: /home/labadmin/cyberswarm-lab-v2
-    bridge_interface: en5         # macOS device of the dedicated lab NIC (USB-C/Thunderbolt Ethernet), never Wi-Fi
+    bridge_interface: en5         # macOS device of the dedicated lab NIC (USB-C/Thunderbolt Ethernet), never Wi-Fi.
+                                  # CHECK IT: on T2 Macs en5 is the internal T2 link; preflight refuses it
 
 paths:
   experiments_dir: experiments

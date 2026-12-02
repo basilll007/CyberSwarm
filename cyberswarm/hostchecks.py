@@ -25,6 +25,16 @@ VPN_RE = re.compile(r"tailscale|wireguard|zerotier|openvpn|tap-windows|wintun|an
                     re.I)
 POSIX_VPN_IF_RE = re.compile(r"^(utun|ipsec|ppp|tun|tap|wg|tailscale|zt)\d*")
 
+# Dedicated lab NIC (defender, macOS). Only a real Ethernet hardware port may carry the lab link. The
+# rules below fail closed: an interface that cannot be shown to be a physical Ethernet adapter is refused.
+MACOS_ETHERNET_DEVICE_RE = re.compile(r"^en\d+$")      # bridge*, utun*, awdl*, llw*, ap*, anpi*, vmenet*, ... excluded
+MACOS_NON_ETHERNET_PORT_RE = re.compile(
+    r"wi-?fi|airport|bluetooth|bridge|^thunderbolt \d+$|iphone|ipad|firewire|modem|vpn|vlan|bond", re.I)
+# Internal T2 / Apple silicon host-controller link ("iBridge"): same MAC on every such Mac, no hardware port.
+MACOS_INTERNAL_MACS = {"ac:de:48:00:11:22"}
+WINDOWS_VIRTUAL_NIC_RE = re.compile(r"hyper-v|vethernet|virtualbox|vmware|tap-|loopback|npcap|bluetooth|"
+                                    r"wan miniport|virtual", re.I)
+
 
 # ============================================================================ parsers
 def _as_list(data: Any) -> List[Dict[str, Any]]:
@@ -85,16 +95,42 @@ def parse_ifconfig(text: str) -> Dict[str, Dict[str, Any]]:
         m = re.match(r"^([A-Za-z0-9]+): flags=[0-9A-Fa-f]+<([^>]*)>", line)  # flags are hex, e.g. 8a63
         if m:
             cur = m.group(1)
-            ifaces[cur] = {"ipv4": [], "active": False, "up": "UP" in m.group(2).split(",")}
+            ifaces[cur] = {"ipv4": [], "active": False, "up": "UP" in m.group(2).split(","), "ether": "",
+                           "members": []}
             continue
         if cur is None:
             continue
         s = line.strip()
         if s.startswith("inet "):
             ifaces[cur]["ipv4"].append(s.split()[1])
+        elif s.startswith("ether "):
+            ifaces[cur]["ether"] = s.split()[1].lower()
+        elif s.startswith("member:"):
+            ifaces[cur]["members"].append(s.split()[1])
         elif s.startswith("status:"):
             ifaces[cur]["active"] = s.split(":", 1)[1].strip() == "active"
     return ifaces
+
+
+def macos_not_physical_ethernet(name: str, info: Dict[str, Any], port: str, bridged: Iterable[str]) -> str:
+    """Why `name` is NOT a physical Ethernet adapter usable as the dedicated lab NIC ('' if it is)."""
+    mac = (info.get("ether") or "").lower()
+    if not MACOS_ETHERNET_DEVICE_RE.match(name):
+        return f"'{name}' is a virtual or non-Ethernet interface"
+    if mac in MACOS_INTERNAL_MACS:
+        return f"'{name}' is the internal T2/host-controller link (ether {mac}), not an Ethernet adapter"
+    if not port:
+        return f"'{name}' is not a hardware network port (networksetup -listallhardwareports)"
+    if MACOS_NON_ETHERNET_PORT_RE.search(port):
+        return f"'{name}' is the '{port}' port, not an Ethernet adapter"
+    if name in set(bridged):
+        return f"'{name}' is a member of a software bridge"
+    try:
+        if int(mac.split(":")[0], 16) & 0x02:
+            return f"'{name}' has a locally administered (virtual) MAC address {mac}"
+    except ValueError:
+        return f"'{name}' has no hardware MAC address"
+    return ""
 
 
 def parse_hardware_ports(text: str) -> Dict[str, str]:
@@ -245,7 +281,8 @@ class HostProbes:
             hw = parse_hardware_ports(checked(run(["networksetup", "-listallhardwareports"]), "networksetup").stdout)
             return macos_interfaces(parse_ifconfig(checked(run(["ifconfig"]), "ifconfig").stdout), hw)
         return linux_interfaces(checked(run(["ip", "-4", "-o", "addr", "show"]), "ip addr").stdout,
-                                [p.parent.name for p in Path("/sys/class/net").glob("*/wireless")])
+                                [p.parent.name for p in Path("/sys/class/net").glob("*/wireless")],
+                                [p.parent.name for p in Path("/sys/class/net").glob("*/device")])
 
     def neighbors(self) -> List[Dict[str, str]]:
         if IS_WINDOWS:
@@ -271,13 +308,17 @@ def windows_interfaces(adapters: List[Dict[str, Any]], ips: List[Dict[str, Any]]
                 "wifi" if "802.11" in media or re.search(r"wi-?fi|wireless|wlan", f"{name} {desc}", re.I) else
                 "ethernet" if "802.3" in media else "other")
         up = a.get("Status") == "Up"
+        physical = kind == "ethernet" and not WINDOWS_VIRTUAL_NIC_RE.search(f"{name} {desc}")
         out.append({"name": name, "description": desc, "kind": kind, "connected": up, "link": up,
-                    "ipv4": [ip for ip in by_alias.get(name, []) if not ip.startswith("169.254.")]})
+                    "ipv4": [ip for ip in by_alias.get(name, []) if not ip.startswith("169.254.")],
+                    "physical_ethernet": physical,
+                    "not_physical_reason": "" if physical else f"'{name}' is not a physical Ethernet adapter"})
     return out
 
 
 def macos_interfaces(ifaces: Dict[str, Dict[str, Any]], hardware: Dict[str, str]) -> List[Dict[str, Any]]:
     out = []
+    bridged = [m for info in ifaces.values() for m in info.get("members", [])]
     for name, info in ifaces.items():
         port = hardware.get(name, "")
         kind = ("wifi" if re.search(r"wi-?fi|airport", port, re.I) else
@@ -285,12 +326,15 @@ def macos_interfaces(ifaces: Dict[str, Dict[str, Any]], hardware: Dict[str, str]
                 "ethernet" if port else "other")
         ipv4 = [ip for ip in info["ipv4"] if not ip.startswith(("127.", "169.254."))]
         connected = bool(ipv4) and (info.get("active") or kind == "vpn")
+        why = macos_not_physical_ethernet(name, info, port, bridged)
         out.append({"name": name, "description": port, "kind": kind, "connected": connected,
-                    "link": bool(info.get("active")), "ipv4": ipv4})
+                    "link": bool(info.get("active")), "ipv4": ipv4,
+                    "physical_ethernet": not why, "not_physical_reason": why})
     return out
 
 
-def linux_interfaces(ip_addr_text: str, wireless: List[str]) -> List[Dict[str, Any]]:
+def linux_interfaces(ip_addr_text: str, wireless: List[str],
+                     physical: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     ifaces: Dict[str, List[str]] = {}
     for line in (ip_addr_text or "").splitlines():
         cols = line.split()
@@ -301,8 +345,10 @@ def linux_interfaces(ip_addr_text: str, wireless: List[str]) -> List[Dict[str, A
         if name == "lo":
             continue
         kind = "wifi" if name in wireless else "vpn" if POSIX_VPN_IF_RE.match(name) else "ethernet"
+        phys = kind == "ethernet" and name in (physical or [])
         out.append({"name": name, "description": "", "kind": kind, "connected": bool(ips), "link": bool(ips),
-                    "ipv4": ips})
+                    "ipv4": ips, "physical_ethernet": phys,
+                    "not_physical_reason": "" if phys else f"'{name}' is not a physical Ethernet device"})
     return out
 
 

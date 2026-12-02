@@ -337,14 +337,26 @@ class DefenderPreflight(BasePreflight):
     def wifi_devices(self) -> List[str]:
         return [i["name"] for i in self.interfaces() if i["kind"] == "wifi"]
 
-    def lab_nic(self):
+    def lab_nic_identity_problems(self) -> List[str]:
+        """Fail closed: the configured lab NIC must exist and be a physical Ethernet adapter. The
+        internal T2 link, bridges, Thunderbolt IP ports, Wi-Fi, VPN and other virtual interfaces are refused."""
         dev = self.vm.bridge_interface
         nic = next((i for i in self.interfaces() if i["name"] == dev), None)
         if nic is None:
-            return False, f"lab NIC '{dev}' not found on this computer", None
+            return [f"lab NIC '{dev}' not found on this computer (is the Ethernet adapter plugged in?)"]
         problems = []
         if nic["kind"] in ("wifi", "vpn"):
             problems.append(f"'{dev}' is a {nic['kind']} interface")
+        if nic.get("physical_ethernet") is not True:
+            problems.append(nic.get("not_physical_reason") or f"'{dev}' is not a physical Ethernet adapter")
+        return problems
+
+    def lab_nic(self):
+        dev = self.vm.bridge_interface
+        nic = next((i for i in self.interfaces() if i["name"] == dev), None)
+        problems = self.lab_nic_identity_problems()
+        if nic is None:
+            return False, problems[0], None
         if not nic.get("link"):
             problems.append(f"'{dev}' has no link (is the cable plugged into both laptops?)")
         return not problems, (f"dedicated lab NIC {dev} ({nic['description']}) has link" if not problems
@@ -364,6 +376,10 @@ class DefenderPreflight(BasePreflight):
         from .defender_lab import vm_nic_policy
         ok, summary, nics = vm_nic_policy(self.vm_info(), self.cfg.lab_network.mode, self.vm.bridge_interface,
                                           self.wifi_devices())
+        if any(v == "bridged" for k, v in nics.items()):
+            wrong = self.lab_nic_identity_problems()
+            if wrong:
+                ok, summary = False, summary + "; NOT ISOLATED: bridged lab NIC refused: " + "; ".join(wrong)
         return ok, summary, {k: v for k, v in self.vm_info().items() if k.startswith(("nic", "bridgeadapter",
                                                                                        "hostonly"))}
 

@@ -58,8 +58,22 @@ networksetup -setv4off "USB 10/100/1000 LAN"      # use the Hardware Port name f
 networksetup -setv6off "USB 10/100/1000 LAN"
 ```
 
-Put the device name (e.g. `en5`) into `defender.vm.bridge_interface` in your config. Preflight
+Put the device name (e.g. `en7`) into `defender.vm.bridge_interface` in your config. Preflight
 refuses a bridged adapter on any other device, and on Wi-Fi.
+
+**Do not guess the device name.** Use the `Device:` line under the adapter's own `Hardware Port`,
+and read it with the adapter plugged in. Device numbers vary between Macs. On Intel Macs with a T2
+chip, `en5` usually exists *without* any adapter: it is the internal T2 host-controller link (MAC
+`ac:de:48:00:11:22`, MTU 16000, not listed by `networksetup`). `Thunderbolt 1…4` (`en1`–`en4`) and
+`Thunderbolt Bridge` (`bridge0`) are IP-over-Thunderbolt ports, not Ethernet adapters. Preflight's
+`lab_nic_link` accepts only an `en<N>` device that is a hardware port, not Wi-Fi, Bluetooth,
+Thunderbolt IP or a bridge member, and that has a real (globally administered) MAC address. It fails
+closed when the adapter is missing. To see how preflight classifies every interface:
+
+```bash
+uv run --offline --locked python -c "from cyberswarm.hostchecks import HostProbes
+for i in HostProbes().interfaces(): print(i['name'], i['physical_ethernet'], i['not_physical_reason'])"
+```
 
 ## 4. Host-only management network
 
@@ -80,7 +94,7 @@ With the GUI: New → name `CyberSwarm-Defender`, type Linux / Ubuntu (64-bit), 
 20 GB disk, the verified ISO. Then go to Settings → Network:
 
 * Adapter 1 → Host-only Network `cyberswarm-mgmt`;
-* Adapter 2 → Bridged Adapter → `en5` (your lab NIC), Promiscuous Mode **Deny**, Cable Connected;
+* Adapter 2 → Bridged Adapter → your lab NIC (e.g. `en7`; never `en5` on a T2 Mac unless `networksetup` lists it as the adapter), Promiscuous Mode **Deny**, Cable Connected;
 * Adapters 3 and 4 → disabled.
 
 Also set shared clipboard and drag-and-drop to Disabled.
@@ -92,7 +106,7 @@ VM=CyberSwarm-Defender
 VBoxManage createvm --name "$VM" --ostype Ubuntu_64 --register
 VBoxManage modifyvm "$VM" --memory 2048 --cpus 2 \
   --nic1 hostonlynet --host-only-net1 cyberswarm-mgmt \
-  --nic2 bridged --bridgeadapter2 "en5: USB 10/100/1000 LAN" --nicpromisc2 deny --cableconnected2 on \
+  --nic2 bridged --bridgeadapter2 "en7: USB 10/100/1000 LAN" --nicpromisc2 deny --cableconnected2 on \
   --nic3 none --nic4 none --clipboard-mode disabled --drag-and-drop disabled
 VBoxManage createmedium disk --filename "$HOME/VirtualBox VMs/$VM/$VM.vdi" --size 20480
 VBoxManage storagectl "$VM" --name SATA --add sata --controller IntelAhci
@@ -189,6 +203,8 @@ timeout is set to 300 s in the example configuration. The round stays open for
 | Preflight check | Typical cause | Fix |
 |---|---|---|
 | `lab_nic_link` FAIL | cable unplugged / other laptop off / wrong `bridge_interface` | check the cable and `networksetup -listallhardwareports` |
+| `lab_nic_link` FAIL: *internal T2 link*, *Thunderbolt N port*, *not a hardware network port*, *not found* | `bridge_interface` is not the Ethernet adapter, or the adapter is unplugged | plug in the adapter, read its `Device:` from `networksetup -listallhardwareports`, update the config |
+| `vm_virtual_nics_isolated` FAIL: *bridged lab NIC refused* | the VM is bridged onto a non-Ethernet device (e.g. `en5` on a T2 Mac) | power the VM off and bridge adapter 2 onto the real Ethernet adapter (section 5) |
 | `vm_virtual_nics_isolated` FAIL | NAT adapter present, or bridged onto Wi-Fi or the wrong NIC | fix the adapters (section 5) |
 | `vm_network_locked_down` FAIL | default route present, lab address missing, ufw disabled | rerun `vm_setup.sh` (section 8) |
 | `vm_isolation_probe` FAIL | VM reaches the internet or a laptop's Ollama | remove the NAT adapter; check both Ollama bindings |

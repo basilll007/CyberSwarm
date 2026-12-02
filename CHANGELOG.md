@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — Intel-macOS defender fixes
+
+* **Preflight: the lab NIC must be a physical Ethernet adapter.** On Intel Macs with a T2 chip, `en5`
+  is the internal T2 host-controller link (`ac:de:48:00:11:22`). It is always up with "link" and no
+  IPv4, so `lab_nic_link` used to PASS on it even with no Ethernet adapter attached. The macOS probe
+  now records each interface's MAC address and bridge membership and marks an interface as
+  `physical_ethernet` only if it is an `en<N>` device listed by `networksetup -listallhardwareports`,
+  is not a Wi-Fi/Bluetooth/Thunderbolt-IP/bridge/iPhone port, is not a bridge member, is not the T2
+  link and has a globally administered MAC. `lab_nic_link` fails closed on anything else, and on a
+  missing or unknown classification. `vm_virtual_nics_isolated` also fails when a VM NIC is bridged
+  onto such an interface. Windows and Linux probes set the same field conservatively.
+* **Config:** `defender.vm.bridge_interface` rejects bridge, tunnel, Apple-internal and hypervisor
+  device names (`bridge*`, `utun*`, `awdl*`, `anpi*`, `vmenet*`, `vboxnet*`, …).
+* **VM NIC policy:** VirtualBox 7 on macOS reports host-only *network* adapters as
+  `hostonlynetwork`. The documented setup was therefore refused by preflight. The value is accepted
+  only together with a named `hostonly-network<N>`. NAT and other types are still refused.
+* `scripts/defender_demo.sh` is executable (the runbook calls it directly).
+* Regression tests in `test_hostchecks.py`, `test_preflight.py` and `test_config.py` use output
+  recorded on an Intel T2 MacBook.
+
 ## 2.0.0 — two physical laptops, offline
 
 * Independent **attacker** (Windows) and **defender** (Intel macOS) nodes. Each node has its own

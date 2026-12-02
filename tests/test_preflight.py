@@ -232,9 +232,10 @@ class FakeDefenderLab:
         pass
 
 
-MAC_IFS = [{"name": "en0", "description": "Wi-Fi", "kind": "wifi", "connected": False, "link": False, "ipv4": []},
+MAC_IFS = [{"name": "en0", "description": "Wi-Fi", "kind": "wifi", "connected": False, "link": False, "ipv4": [],
+            "physical_ethernet": False, "not_physical_reason": "'en0' is the 'Wi-Fi' port, not an Ethernet adapter"},
            {"name": "en5", "description": "USB 10/100/1000 LAN", "kind": "ethernet", "connected": False, "link": True,
-            "ipv4": []}]
+            "ipv4": [], "physical_ethernet": True, "not_physical_reason": ""}]
 
 
 def defender_report(tmp_path, lab=None, probes=None):
@@ -272,11 +273,49 @@ def test_defender_lab_nic_must_have_link_and_not_be_wifi(tmp_path, no_ollama_htt
     assert r["passed"] and not by_name(r)["lab_nic_unaddressed"]["passed"]  # warning only
 
 
+T2_IBRIDGE = {"name": "en5", "description": "", "kind": "other", "connected": False, "link": True, "ipv4": [],
+              "physical_ethernet": False,
+              "not_physical_reason": "'en5' is the internal T2/host-controller link (ether ac:de:48:00:11:22)"}
+
+
+@pytest.mark.parametrize("lab_nic", [
+    T2_IBRIDGE,                                                                     # internal T2 link with "link"
+    {**T2_IBRIDGE, "description": "Thunderbolt Bridge", "not_physical_reason": "software bridge"},
+    {**T2_IBRIDGE, "description": "Thunderbolt 1", "kind": "ethernet", "not_physical_reason": "Thunderbolt 1 port"},
+    {**MAC_IFS[1], "physical_ethernet": None, "not_physical_reason": ""},           # unknown -> refused
+    {k: v for k, v in MAC_IFS[1].items() if k not in ("physical_ethernet", "not_physical_reason")},  # older probe
+])
+def test_defender_lab_nic_must_be_physical_ethernet(tmp_path, no_ollama_http, lab_nic):
+    r = defender_report(tmp_path, probes=FakeProbes(interfaces=[dict(MAC_IFS[0]), lab_nic]))
+    assert not r["passed"] and not by_name(r)["lab_nic_link"]["passed"]
+
+
+def test_defender_fails_closed_when_lab_adapter_absent(tmp_path, no_ollama_http):
+    r = defender_report(tmp_path, probes=FakeProbes(interfaces=[dict(MAC_IFS[0])]))
+    check = by_name(r)["lab_nic_link"]
+    assert not r["passed"] and not check["passed"] and "not found" in check["summary"]
+
+
+def test_vm_bridged_onto_non_physical_lab_nic_is_not_isolated(tmp_path, no_ollama_http):
+    lab = FakeDefenderLab(info={"VMState": "running", "nic1": "hostonlynet", "nic2": "bridged",
+                                "bridgeadapter2": "en5: "})
+    r = defender_report(tmp_path, lab=lab, probes=FakeProbes(interfaces=[dict(MAC_IFS[0]), T2_IBRIDGE]))
+    assert not by_name(r)["vm_virtual_nics_isolated"]["passed"]
+    ok = defender_report(tmp_path, lab=lab)
+    assert by_name(ok)["vm_virtual_nics_isolated"]["passed"]
+
+
 def test_vm_nic_policy_table():
     assert vm_nic_policy({"nic1": "hostonly", "nic2": "none"}, "single-host", "", [])[0]
     assert not vm_nic_policy({"nic1": "bridged", "bridgeadapter1": "en5: USB"}, "single-host", "en5", [])[0]
     assert vm_nic_policy({"nic1": "hostonlynet", "nic2": "bridged", "bridgeadapter2": "en5: USB"}, "two-node", "en5", [])[0]
     assert not vm_nic_policy({"nic1": "natnetwork"}, "two-node", "en5", [])[0]
+    # VirtualBox 7.2 on macOS (recorded): host-only network adapters are reported as "hostonlynetwork"
+    mac = {"nic1": "hostonlynetwork", "hostonly-network1": "cyberswarm-mgmt", "nic2": "bridged",
+           "bridgeadapter2": "en7: USB 10/100/1000 LAN", "nic3": "none"}
+    assert vm_nic_policy(mac, "two-node", "en7", ["en0"])[0]
+    assert not vm_nic_policy({**mac, "hostonly-network1": ""}, "two-node", "en7", [])[0]  # unnamed -> refused
+    assert not vm_nic_policy({**mac, "nic3": "nat"}, "two-node", "en7", [])[0]
     assert not vm_nic_policy({"nic1": "none"}, "two-node", "en5", [])[0]  # no NIC at all is not a usable lab
 
 
