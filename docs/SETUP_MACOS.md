@@ -81,8 +81,11 @@ VirtualBox → File → Tools → **Network Manager** → Host-only Networks →
 
 * name `cyberswarm-mgmt`, mask `255.255.255.0`, lower bound `192.168.56.100`, upper bound `192.168.56.199`.
 
-The Mac then gets an address on that network (usually `192.168.56.1`). Check it, and put it into
-`defender.vm.host_mgmt_ip`:
+While a VM on that network is running, the Mac gets an address on it. With VirtualBox 7 on macOS
+this is the network's **lower bound**, `192.168.56.100`, not `192.168.56.1`. Check it, and put it into
+`defender.vm.host_mgmt_ip` **before** running `defender keys`: the admin key only accepts logins
+from that address (`from=`). If you change it later, re-run `defender keys` and re-append
+`vm_admin.authorized_line` to the VM's `authorized_keys`.
 
 ```bash
 ifconfig | grep -B4 'inet 192.168.56.'
@@ -209,6 +212,8 @@ timeout is set to 300 s in the example configuration. The round stays open for
 | `vm_network_locked_down` FAIL | default route present, lab address missing, ufw disabled | rerun `vm_setup.sh` (section 8) |
 | `vm_isolation_probe` FAIL | VM reaches the internet or a laptop's Ollama | remove the NAT adapter; check both Ollama bindings |
 | `vm_admin_plane` FAIL | admin key missing, wrong `host_mgmt_ip`, or host key not pinned | section 7 |
+| `vm_virtual_nics_isolated` FAIL on `nic1` | adapter 1 is not on `defender.vm.mgmt_network`, or that host-only network is disabled, has a different mask/range than `mgmt_subnet`, overlaps another host-only network, or its cable is disconnected | fix the network in the Network Manager (section 4) or the adapter (section 5) |
+| `vm_network_locked_down` FAIL: *route*/*forwarding* | the VM has a gateway route, a route outside the management/lab subnets, or IPv4 forwarding on | rerun `vm_setup.sh` (section 8); check `ip -4 route` and `sysctl net.ipv4.ip_forward` in the VM |
 | `host_ssh_server_off` FAIL | Remote Login on | System Settings → Sharing |
 | Keychain prompt during a run | Python not yet allowed to read the item | run `defender preflight` once and choose *Always Allow* |
 | Cable has link but the attacker laptop cannot reach `10.56.0.10` | some macOS/VirtualBox combinations only bridge on an enabled NIC | set the lab NIC to *Manually* `10.56.0.2/24`, no router (`lab_nic_unaddressed` then warns); keep Remote Login off and the macOS firewall on |

@@ -64,6 +64,13 @@ class DefenderLab:
             raise LabError(f"VBoxManage showvminfo failed: {out.stderr.strip()[-300:]}")
         return parse_machinereadable(out.stdout)
 
+    def hostonly_networks(self) -> Dict[str, Dict[str, str]]:
+        """`VBoxManage list hostonlynets` (read-only): VirtualBox 7 host-only networks by name."""
+        out = run([find_vboxmanage(self.dcfg.vboxmanage_exe), "list", "hostonlynets"], timeout=60)
+        if out.returncode != 0:
+            raise LabError(f"VBoxManage list hostonlynets failed: {out.stderr.strip()[-300:]}")
+        return parse_hostonlynets(out.stdout)
+
     # ===================================================== host-key pinning
     def _known_hosts_set(self, pattern: str, key_lines: List[str]) -> None:
         path = self.cfg.known_hosts
@@ -220,9 +227,67 @@ def parse_machinereadable(text: str) -> Dict[str, str]:
     return out
 
 
-def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_devices: List[str]):
+def parse_hostonlynets(text: str) -> Dict[str, Dict[str, str]]:
+    """`VBoxManage list hostonlynets` -> {name: {"NetworkMask": ..., "LowerIP": ..., "UpperIP": ..., "State": ...}}."""
+    nets: Dict[str, Dict[str, str]] = {}
+    cur: Optional[Dict[str, str]] = None
+    for line in (text or "").splitlines():
+        key, sep, val = line.partition(":")
+        if not sep:
+            continue
+        key, val = key.strip(), val.strip()
+        if key == "Name":
+            cur = nets.setdefault(val, {})
+        elif cur is not None:
+            cur[key] = val
+    return nets
+
+
+def mgmt_network_problems(nets: Optional[Dict[str, Dict[str, str]]], name: str, mgmt_subnet: str,
+                          mgmt_ip: str, host_mgmt_ip: str) -> List[str]:
+    """Fail closed: the host-only network must be the configured one, enabled, and exactly the configured
+    management subnet (mask and address range); the VM's and the Mac's management addresses lie inside it,
+    and no other host-only network overlaps it."""
+    if nets is None:
+        return ["host-only networks could not be listed"]
+    net = nets.get(name)
+    if net is None:
+        return [f"host-only network '{name}' does not exist"]
+    problems = []
+    if net.get("State", "").lower() != "enabled":
+        problems.append(f"host-only network '{name}' is not enabled")
+    want = ipaddress.IPv4Network(mgmt_subnet)
+    try:
+        lower, upper = ipaddress.IPv4Address(net.get("LowerIP", "")), ipaddress.IPv4Address(net.get("UpperIP", ""))
+        actual = ipaddress.IPv4Network(f"{lower}/{net.get('NetworkMask', '')}", strict=False)
+    except ValueError:
+        return problems + [f"host-only network '{name}' has no valid mask/address range"]
+    if actual != want:
+        problems.append(f"host-only network '{name}' is {actual}, expected the management subnet {want}")
+    if lower not in want or upper not in want:
+        problems.append(f"host-only network '{name}' range {lower}-{upper} is outside {want}")
+    for label, ip in (("mgmt_ip", mgmt_ip), ("host_mgmt_ip", host_mgmt_ip)):
+        if ipaddress.IPv4Address(ip) not in actual:
+            problems.append(f"{label} {ip} is not on host-only network '{name}' ({actual})")
+    for other, o in nets.items():
+        if other == name:
+            continue
+        try:
+            onet = ipaddress.IPv4Network(f"{o.get('LowerIP', '')}/{o.get('NetworkMask', '')}", strict=False)
+        except ValueError:
+            continue
+        if onet.overlaps(want):
+            problems.append(f"another host-only network '{other}' ({onet}) overlaps the management subnet")
+    return problems
+
+
+def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_devices: List[str],
+                  mgmt_network: str = "", mgmt_problems: Optional[List[str]] = None):
     """Return (ok, summary, nics). Allowed: none/hostonly/hostonlynet/intnet; in two-node mode also a
-    bridged adapter, but only onto the configured dedicated lab NIC (never Wi-Fi). NAT is never allowed."""
+    bridged adapter, but only onto the configured dedicated lab NIC (never Wi-Fi). NAT is never allowed.
+    A VirtualBox 7 host-only *network* adapter ("hostonlynetwork") is allowed only on the configured
+    management network, only when `mgmt_problems` (see mgmt_network_problems) is an empty list, only
+    once, and only with its cable connected."""
     allowed = {"none", "hostonly", "hostonlynet", "intnet", "null"}
     nics = {k: v for k, v in info.items() if re.fullmatch(r"nic\d+", k)}
     problems = []
@@ -230,9 +295,17 @@ def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_d
         idx = key[3:]
         if kind in allowed:
             continue
-        # VirtualBox 7 on macOS reports a host-only *network* (vmnet) adapter as "hostonlynetwork"
-        # together with hostonly-network<N>; accept it only when that network is named.
-        if kind == "hostonlynetwork" and info.get(f"hostonly-network{idx}"):
+        # VirtualBox 7 on macOS reports a host-only *network* (vmnet) adapter as "hostonlynetwork".
+        if kind == "hostonlynetwork":
+            net = info.get(f"hostonly-network{idx}", "")
+            if not mgmt_network or net != mgmt_network:
+                problems.append(f"{key} on host-only network '{net}' (only '{mgmt_network}' is allowed)")
+            elif mgmt_problems is None:
+                problems.append(f"{key}: host-only network '{net}' was not verified")
+            elif mgmt_problems:
+                problems.extend(f"{key}: {p}" for p in mgmt_problems)
+            elif info.get(f"cableconnected{idx}") != "on":
+                problems.append(f"{key}: management cable is not connected")
             continue
         if kind == "bridged" and mode == "two-node":
             adapter = info.get(f"bridgeadapter{idx}", "")
@@ -244,6 +317,11 @@ def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_d
             continue
         problems.append(f"{key}={kind} is not allowed")
     active = {k: v for k, v in nics.items() if v not in ("none", "null")}
+    mgmt = [k for k, v in active.items() if v == "hostonlynetwork"]
+    if len(mgmt) > 1:
+        problems.append(f"more than one host-only network adapter: {mgmt}")
+    if mode == "two-node" and len([v for v in active.values() if v == "bridged"]) > 1:
+        problems.append("more than one bridged adapter")
     ok = bool(active) and not problems
     summary = "VM NICs: " + ", ".join(f"{k}={v}" + (f"({info.get('bridgeadapter' + k[3:], '')})" if v == "bridged" else "")
                                       for k, v in active.items())

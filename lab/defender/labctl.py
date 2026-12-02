@@ -316,7 +316,12 @@ def cmd_net_facts():
         if len(cols) >= 4 and cols[2] == "inet":
             interfaces.setdefault(cols[1], []).append(cols[3])
     active = _run(["systemctl", "is-active", "ufw"])
-    return {"interfaces": interfaces, "routes": _run(["ip", "-4", "route"])["output"],
+    try:
+        with open("/proc/sys/net/ipv4/ip_forward") as fh:
+            ip_forward = fh.read().strip()
+    except OSError:
+        ip_forward = None
+    return {"interfaces": interfaces, "routes": _run(["ip", "-4", "route"])["output"], "ip_forward": ip_forward,
             "default_route": default_route(), "ufw_enabled": ufw_enabled(), "ufw_policies": ufw_policies(),
             "ufw_service": active["output"].strip(),
             "tcp_listeners": parse_listeners(_run(["ss", "-Htln"])["output"])}

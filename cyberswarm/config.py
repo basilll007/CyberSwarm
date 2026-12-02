@@ -165,6 +165,14 @@ class DefenderVM(BaseModel):
     user: str
     lab_dir: str
     bridge_interface: str = ""
+    mgmt_network: str = "cyberswarm-mgmt"   # VirtualBox host-only network (VirtualBox 7 'hostonlynet') of adapter 1
+
+    @field_validator("mgmt_network")
+    @classmethod
+    def _mgmt_network(cls, v: str) -> str:
+        if not VM_NAME_RE.fullmatch(v):
+            raise ValueError("mgmt_network may contain letters, digits, space and ._-")
+        return v
 
     @field_validator("bridge_interface")
     @classmethod

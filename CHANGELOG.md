@@ -14,8 +14,19 @@
 * **Config:** `defender.vm.bridge_interface` rejects bridge, tunnel, Apple-internal and hypervisor
   device names (`bridge*`, `utun*`, `awdl*`, `anpi*`, `vmenet*`, `vboxnet*`, …).
 * **VM NIC policy:** VirtualBox 7 on macOS reports host-only *network* adapters as
-  `hostonlynetwork`. The documented setup was therefore refused by preflight. The value is accepted
-  only together with a named `hostonly-network<N>`. NAT and other types are still refused.
+  `hostonlynetwork`, so preflight refused the documented setup. Such an adapter is now accepted only
+  if all of these hold: it is attached to the configured `defender.vm.mgmt_network` (new field,
+  default `cyberswarm-mgmt`). `VBoxManage list hostonlynets` (read-only) shows that network as
+  enabled, with exactly `mgmt_subnet` as its mask and address range, containing `mgmt_ip` and
+  `host_mgmt_ip`, and no other host-only network overlaps it. It is the only host-only network
+  adapter, and its cable is connected. At most one bridged adapter is allowed. NAT and other types
+  are still refused.
+* **VM routing:** `vm_network_locked_down` fails if the VM has any gateway (`via`/default) route, a
+  route outside the management and lab subnets, or IPv4 forwarding enabled (`labctl net_facts` now
+  reports `ip_forward`). Missing data fails closed.
+* **Docs/example:** with VirtualBox 7 on macOS the Mac's host-only address is the network's lower
+  bound (`192.168.56.100`), not `.1`; the example config and setup guide now say so, because the
+  admin key is bound to it.
 * `scripts/defender_demo.sh` is executable (the runbook calls it directly).
 * Regression tests in `test_hostchecks.py`, `test_preflight.py` and `test_config.py` use output
   recorded on an Intel T2 MacBook.

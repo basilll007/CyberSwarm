@@ -4,7 +4,7 @@ import json
 import pytest
 
 from conftest import make_config
-from cyberswarm.defender_lab import vm_nic_policy
+from cyberswarm.defender_lab import mgmt_network_problems, parse_hostonlynets, vm_nic_policy
 from cyberswarm.preflight import AttackerPreflight, DefenderPreflight, write_evidence
 from cyberswarm.sshgate import GateResult
 
@@ -204,14 +204,36 @@ def test_single_host_downgrades_host_network_checks_but_not_ollama(tmp_path, mon
 
 
 # =============================================================================== defender
+# Recorded on the Intel MacBook (VirtualBox 7.2.22) and on Ubuntu 24.04 after vm_setup.sh.
+HOSTONLYNETS = """Name:            cyberswarm-mgmt
+GUID:            00000000-0000-0000-0000-000000000001
+
+State:           Enabled
+NetworkMask:     255.255.255.0
+LowerIP:         192.168.56.100
+UpperIP:         192.168.56.199
+VBoxNetworkName: hostonly-cyberswarm-mgmt
+"""
+VM_ROUTES = ("10.56.0.0/24 dev enp0s8 proto kernel scope link src 10.56.0.10\n"
+             "192.168.56.0/24 dev enp0s3 proto kernel scope link src 192.168.56.101\n")
+MAC_VM_INFO = {"VMState": "running", "nic1": "hostonlynetwork", "hostonly-network1": "cyberswarm-mgmt",
+               "cableconnected1": "on", "nic2": "bridged", "bridgeadapter2": "en5: USB 10/100/1000 LAN",
+               "cableconnected2": "on", "nic3": "none", "nic4": "none"}
+
+
 class FakeDefenderLab:
-    def __init__(self, info=None, facts=None, iso=None):
+    def __init__(self, info=None, facts=None, iso=None, nets=None):
         self.info = info or {"VMState": "running", "nic1": "hostonlynet", "nic2": "bridged",
                              "bridgeadapter2": "en5: USB 10/100/1000 LAN", "nic3": "none"}
         self.facts = facts or {"interfaces": {"enp0s3": ["192.168.56.101/24"], "enp0s8": ["10.56.0.10/24"]},
-                               "default_route": False, "ufw_enabled": True,
+                               "default_route": False, "ufw_enabled": True, "ip_forward": "0",
+                               "routes": VM_ROUTES,
                                "ufw_policies": {"input": "REJECT", "output": "DROP", "forward": "DROP"}}
         self.iso = iso or {"internet_reachable": False, "lab_hosts_reachable": []}
+        self.nets = nets if nets is not None else parse_hostonlynets(HOSTONLYNETS)
+
+    def hostonly_networks(self):
+        return self.nets
 
     def vm_info(self):
         return self.info
@@ -311,11 +333,21 @@ def test_vm_nic_policy_table():
     assert vm_nic_policy({"nic1": "hostonlynet", "nic2": "bridged", "bridgeadapter2": "en5: USB"}, "two-node", "en5", [])[0]
     assert not vm_nic_policy({"nic1": "natnetwork"}, "two-node", "en5", [])[0]
     # VirtualBox 7.2 on macOS (recorded): host-only network adapters are reported as "hostonlynetwork"
-    mac = {"nic1": "hostonlynetwork", "hostonly-network1": "cyberswarm-mgmt", "nic2": "bridged",
-           "bridgeadapter2": "en7: USB 10/100/1000 LAN", "nic3": "none"}
-    assert vm_nic_policy(mac, "two-node", "en7", ["en0"])[0]
-    assert not vm_nic_policy({**mac, "hostonly-network1": ""}, "two-node", "en7", [])[0]  # unnamed -> refused
-    assert not vm_nic_policy({**mac, "nic3": "nat"}, "two-node", "en7", [])[0]
+    mac = {"nic1": "hostonlynetwork", "hostonly-network1": "cyberswarm-mgmt", "cableconnected1": "on",
+           "nic2": "bridged", "bridgeadapter2": "en7: USB 10/100/1000 LAN", "nic3": "none"}
+    good = ("cyberswarm-mgmt", [])
+    assert vm_nic_policy(mac, "two-node", "en7", ["en0"], *good)[0]
+    assert not vm_nic_policy(mac, "two-node", "en7", ["en0"])[0]                       # network not verified
+    assert not vm_nic_policy(mac, "two-node", "en7", [], "cyberswarm-mgmt", None)[0]
+    assert not vm_nic_policy(mac, "two-node", "en7", [], "cyberswarm-mgmt", ["wrong subnet"])[0]
+    assert not vm_nic_policy({**mac, "hostonly-network1": ""}, "two-node", "en7", [], *good)[0]  # unnamed
+    assert not vm_nic_policy({**mac, "hostonly-network1": "other"}, "two-node", "en7", [], *good)[0]
+    assert not vm_nic_policy({**mac, "cableconnected1": "off"}, "two-node", "en7", [], *good)[0]
+    assert not vm_nic_policy({**mac, "nic3": "hostonlynetwork", "hostonly-network3": "cyberswarm-mgmt",
+                              "cableconnected3": "on"}, "two-node", "en7", [], *good)[0]   # second mgmt NIC
+    assert not vm_nic_policy({**mac, "nic3": "bridged", "bridgeadapter3": "en7: USB"}, "two-node", "en7", [],
+                             *good)[0]                                                 # second bridge
+    assert not vm_nic_policy({**mac, "nic3": "nat"}, "two-node", "en7", [], *good)[0]
     assert not vm_nic_policy({"nic1": "none"}, "two-node", "en5", [])[0]  # no NIC at all is not a usable lab
 
 
@@ -323,3 +355,43 @@ def test_evidence_files(tmp_path, no_ollama_http):
     r = defender_report(tmp_path)
     paths = write_evidence(r, [tmp_path / "ev"])
     assert json.loads(paths[0].read_text())["role"] == "defender" and "PASSED" in paths[1].read_text()
+
+
+def _mgmt(nets_text, name="cyberswarm-mgmt", subnet="192.168.56.0/24", ip="192.168.56.101", host="192.168.56.1"):
+    return mgmt_network_problems(parse_hostonlynets(nets_text), name, subnet, ip, host)
+
+
+def test_mgmt_network_must_match_config():
+    assert _mgmt(HOSTONLYNETS) == []
+    assert _mgmt(HOSTONLYNETS, name="other")                                              # missing network
+    assert _mgmt(HOSTONLYNETS.replace("Enabled", "Disabled"))
+    assert _mgmt(HOSTONLYNETS.replace("255.255.255.0", "255.255.0.0"))                    # wider subnet
+    assert _mgmt(HOSTONLYNETS.replace("192.168.56.", "192.168.57."))                      # other subnet
+    assert _mgmt(HOSTONLYNETS.replace("LowerIP:         192.168.56.100", "LowerIP:         garbage"))
+    overlap = HOSTONLYNETS + HOSTONLYNETS.replace("cyberswarm-mgmt", "course-net")
+    assert any("overlaps" in p for p in _mgmt(overlap))
+    assert mgmt_network_problems(None, "cyberswarm-mgmt", "192.168.56.0/24", "192.168.56.101", "192.168.56.1")
+
+
+def test_macos_vbox7_defender_passes_and_fails_closed(tmp_path, no_ollama_http):
+    assert defender_report(tmp_path, lab=FakeDefenderLab(info=dict(MAC_VM_INFO)))["passed"]
+    for lab in (FakeDefenderLab(info=dict(MAC_VM_INFO), nets={}),
+                FakeDefenderLab(info=dict(MAC_VM_INFO), nets=parse_hostonlynets(
+                    HOSTONLYNETS.replace("192.168.56.", "192.168.99."))),
+                FakeDefenderLab(info={**MAC_VM_INFO, "hostonly-network1": "HostOnly"})):
+        r = defender_report(tmp_path, lab=lab)
+        assert not r["passed"] and not by_name(r)["vm_virtual_nics_isolated"]["passed"]
+
+
+@pytest.mark.parametrize("facts_update", [
+    {"routes": VM_ROUTES + "10.0.0.0/8 via 192.168.56.1 dev enp0s3\n"},               # gateway route
+    {"routes": VM_ROUTES + "172.16.0.0/12 dev enp0s3 scope link\n"},                  # foreign subnet
+    {"routes": "default via 10.56.0.1 dev enp0s8\n" + VM_ROUTES, "default_route": False},
+    {"routes": None},                                                                  # unknown -> refused
+    {"ip_forward": "1"},
+    {"ip_forward": None},
+])
+def test_vm_unauthorized_routing_fails_closed(tmp_path, no_ollama_http, facts_update):
+    facts = {**FakeDefenderLab().facts, **facts_update}
+    r = defender_report(tmp_path, lab=FakeDefenderLab(facts=facts))
+    assert not r["passed"] and not by_name(r)["vm_network_locked_down"]["passed"]

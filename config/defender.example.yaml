@@ -38,7 +38,9 @@ defender:
     name: CyberSwarm-Defender
     mgmt_subnet: 192.168.56.0/24  # VirtualBox host-only network: management plane only
     mgmt_ip: 192.168.56.101
-    host_mgmt_ip: 192.168.56.1    # this Mac's address on the host-only network (SSH keys are bound to it)
+    host_mgmt_ip: 192.168.56.100  # this Mac's address on the host-only network (SSH keys are bound to it);
+                                  # VirtualBox 7 on macOS gives the Mac the network's LowerIP
+    mgmt_network: cyberswarm-mgmt # VirtualBox host-only network of adapter 1 (checked by preflight)
     ssh_port: 22
     user: labadmin
     lab_dir: /home/labadmin/cyberswarm-lab-v2

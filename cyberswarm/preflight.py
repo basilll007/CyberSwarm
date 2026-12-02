@@ -374,8 +374,14 @@ class DefenderPreflight(BasePreflight):
 
     def vm_nics(self):
         from .defender_lab import vm_nic_policy
-        ok, summary, nics = vm_nic_policy(self.vm_info(), self.cfg.lab_network.mode, self.vm.bridge_interface,
-                                          self.wifi_devices())
+        from .defender_lab import mgmt_network_problems
+        info = self.vm_info()
+        mgmt_problems = None
+        if any(v == "hostonlynetwork" for k, v in info.items() if k.startswith("nic")):
+            mgmt_problems = mgmt_network_problems(self.lab.hostonly_networks(), self.vm.mgmt_network,
+                                                  self.vm.mgmt_subnet, self.vm.mgmt_ip, self.vm.host_mgmt_ip)
+        ok, summary, nics = vm_nic_policy(info, self.cfg.lab_network.mode, self.vm.bridge_interface,
+                                          self.wifi_devices(), self.vm.mgmt_network, mgmt_problems)
         if any(v == "bridged" for k, v in nics.items()):
             wrong = self.lab_nic_identity_problems()
             if wrong:
@@ -395,6 +401,9 @@ class DefenderPreflight(BasePreflight):
             problems.append("the VM has a default route")
         if self.cfg.lab_network.target_ip not in addrs:
             problems.append(f"lab address {self.cfg.lab_network.target_ip} not configured on the VM")
+        problems += vm_route_problems(facts.get("routes"), [self.vm.mgmt_subnet, self.cfg.lab_network.subnet])
+        if facts.get("ip_forward") != "0":
+            problems.append(f"VM IPv4 forwarding is {facts.get('ip_forward')!r}, expected '0'")
         if self.strict:
             pol = facts.get("ufw_policies") or {}
             if facts.get("ufw_enabled") is not True:
@@ -439,6 +448,30 @@ class DefenderPreflight(BasePreflight):
                    _check("vm_isolation_probe", True, self.vm_isolation),
                    _check("defender_gate_restricted", True, self.gate)]
         return checks
+
+
+def vm_route_problems(routes: Optional[str], allowed_subnets: List[str]) -> List[str]:
+    """Fail closed: the VM may only have directly connected routes to the management and lab subnets
+    (no gateway, no default route, nothing else)."""
+    if not isinstance(routes, str):
+        return ["VM routing table unavailable"]
+    nets = [ipaddress.IPv4Network(n) for n in allowed_subnets]
+    problems = []
+    for line in routes.splitlines():
+        cols = line.split()
+        if not cols:
+            continue
+        if " via " in f" {line} " or cols[0] == "default":
+            problems.append(f"VM route through a gateway: {line.strip()}")
+            continue
+        try:
+            dest = ipaddress.IPv4Network(cols[0], strict=False)
+        except ValueError:
+            problems.append(f"unexpected VM route: {line.strip()}")
+            continue
+        if not any(dest.subnet_of(n) for n in nets):
+            problems.append(f"VM route outside the management/lab subnets: {line.strip()}")
+    return problems
 
 
 # =============================================================================== evidence
