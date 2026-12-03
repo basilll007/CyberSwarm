@@ -42,8 +42,8 @@ Before the class, every box must be ticked. Items already done are ticked; do no
 - [x] `pytest -m defender_node`: gate and VM isolation pass; only the lab address waits for adapter 2 link
 - [x] snapshot `clean-v2`
 - [x] `pytest -m local_llm` passes (2026-12-03, 86.5 s)
-- [ ] Shortcuts shortcut "CyberSwarm Wi-Fi" created and tested (WIRELESS_PROPOSAL.md §4)
-- [ ] `config/defender.yaml`: `mode: two-node-wireless`, `hotspot` block, `bridge_interface: en0`
+- [x] Shortcuts shortcut "CyberSwarm Wi-Fi" created and tested from Terminal (WIRELESS_PROPOSAL.md §4)
+- [ ] `config/defender.wireless.yaml` (prepared): fill in the hotspot SSID/BSSID and activate it (OFFLINE_DEFENDER_MAC.md §0)
 
 **Hotspot (classroom link)**
 - [x] hotspot checks implemented and tested with fixtures (`two-node-wireless`, WIRELESS_PROPOSAL.md §2)
