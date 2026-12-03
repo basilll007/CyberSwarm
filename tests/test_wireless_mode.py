@@ -122,7 +122,7 @@ WIN_WIFI = [{"name": "Wi-Fi", "description": "Intel Wi-Fi", "kind": "wifi", "con
              "ipv4": ["10.56.0.1"]},
             {"name": "Ethernet", "description": "Realtek", "kind": "ethernet", "connected": False, "link": False,
              "ipv4": []}]
-TARGET_SEEN = [{"ip": "10.56.0.10", "mac": "68:2f:67:00:00:01"}]
+TARGET_SEEN = [{"ip": "10.56.0.10", "mac": "02:00:00:00:00:01"}]
 
 
 def wireless_attacker(tmp_path, monkeypatch, probes):
