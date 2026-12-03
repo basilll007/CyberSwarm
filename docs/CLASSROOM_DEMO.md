@@ -18,8 +18,12 @@ agents. Total time is about 30 minutes: 10 minutes of setup and a run of up to a
 `uv run --offline --locked python -m cyberswarm attacker preflight` shows `PASSED` → `.\scripts\attacker_demo.ps1`
 (within 10 minutes of the defender start).
 
-The lab link is the Ethernet cable. A phone hotspot is **not** a supported lab link; see
-[WIRELESS_PROPOSAL.md](WIRELESS_PROPOSAL.md).
+The supported lab link is the Ethernet cable. A dedicated offline phone hotspot (`two-node-wireless`
+mode) is implemented but **not yet validated on both laptops and not approved for agent runs**. Use it
+only after [WIRELESS_PROPOSAL.md](WIRELESS_PROPOSAL.md) §5 has passed and §6 has been adopted.
+In wireless mode, the cards change like this: "Wi-Fi off → cable" becomes "Wi-Fi on the lab hotspot only,
+configured with no gateway or DNS (Mac: IPv4/IPv6 off; Windows: static 10.56.0.1)". The preflights
+then check the pinned hotspot instead of the cable.
 
 ## The day before (online)
 
@@ -28,11 +32,16 @@ The lab link is the Ethernet cable. A phone hotspot is **not** a supported lab l
 - [ ] Attacker: image built (`attacker lab-up` once, online).
 - [ ] Defender: VM installed (§5–6), static management address `192.168.56.101` without a gateway,
       admin key installed and `defender deploy` done (§7).
-- [ ] Defender: Ethernet adapter attached, VM adapter 2 bridged to it (Promiscuous Mode Deny), its
-      device name in `bridge_interface`, `vm_setup.sh` applied (§8); optional snapshot taken.
+- [ ] Defender: VM adapter 2 present (pre-staged "Not attached"), `vm_setup.sh` applied with
+      `--lab-if enp0s8` (§8); snapshot `clean-v2` taken.
+- [ ] Defender, **cable**: Ethernet adapter plugged in, its device name (`networksetup
+      -listallhardwareports`, never `en5` = T2 internal link) in `bridge_interface`, VM adapter 2
+      bridged to it (Promiscuous Mode Deny).
+- [ ] Defender, **hotspot** (only if approved): WIRELESS_PROPOSAL.md §5 passed, adapter 2 bridged to `en0`.
 - [ ] Mac: `uv run python -m pytest -m defender_node -q` passes; Windows: `-m attacker_node` passes.
 - [ ] Full rehearsal, offline, with the cable, both preflights `PASSED`, one complete `--dev` run.
-- [ ] Pack the Ethernet cable, the USB-C/Thunderbolt Ethernet adapter, both chargers and display adapters.
+- [ ] Pack the Ethernet cable, the USB-C/Thunderbolt Ethernet adapter, both chargers and display adapters
+      (pack the cable even when planning to use the hotspot: it is the fallback).
 
 ## In the room (about 10 minutes)
 
@@ -105,6 +114,7 @@ part of what the class sees.
 | A preflight keeps failing | Fix the cause. If impossible, show a rehearsal run: `attacker_demo.ps1 -DashboardOnly` / `defender_demo.sh --dashboard-only` |
 | VM does not boot | Restore the snapshot: `VBoxManage snapshot CyberSwarm-Defender restore clean-v2` |
 | Attackers waited too long (`aborted_no_round`) | Restart the defender run, then the attacker run |
+| Hotspot mode preflight fails (wrong network, default route, unknown host, SSID unreadable) | Do not work around it. Switch both configs to `mode: two-node`, connect the cable, re-run both preflights |
 | One laptop fails completely | Single-host mode (`mode: single-host`) runs both roles on one computer: development fallback only, preflight still required |
 
 ## Talking points on safety

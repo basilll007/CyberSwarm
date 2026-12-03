@@ -11,7 +11,14 @@ Each laptop verifies its *own* side independently:
               onto the lab NIC), VM has no default route and its firewall is on, VM cannot reach the
               internet or either laptop's Ollama, defender SSH gate refuses shell
 
-In two-node mode every host check is critical. In single-host mode (v1 layout on one machine) the
+two-node-wireless (dedicated offline phone hotspot instead of the cable) is a separate mode. It keeps
+every check above and replaces only `wifi_disconnected` and the Ethernet-only lab-link checks with stricter
+ones: Wi-Fi associated to exactly the configured hotspot SSID *and* BSSID with WPA2/WPA3, no other Wi-Fi
+connected, no default route at all (so the phone can never act as a gateway, even if it gains an upstream),
+the lab link on the configured Wi-Fi device (static lab address only on Windows, no address on the Mac),
+and no unexpected host on the lab subnet (critical).
+
+In two-node modes every host check is critical. In single-host mode (v1 layout on one machine) the
 host-network checks are reported as warnings, exactly like v1, but Ollama must still be loopback-only.
 Probes never touch the game ports, so preflight leaves no trace in the round's service log.
 """
@@ -27,7 +34,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .config import Config
-from .hostchecks import HostProbes, lab_link, lab_neighbors, loopback_only, tcp_probe
+from .hostchecks import (HostProbes, lab_link, lab_neighbors, loopback_only, offending_default_routes, secure_wifi,
+                         tcp_probe)
 from .netpolicy import NetPolicy
 
 HOST_ONLY_RE = re.compile(r"host-only|vboxnet[0-9]|^bridge1[0-9][0-9](\s|$)", re.I)  # VirtualBox host-only adapters
@@ -88,6 +96,7 @@ class BasePreflight:
         self.cfg = cfg
         self.probes = probes or HostProbes()
         self.strict = cfg.two_node
+        self.wireless = cfg.wireless
         self._interfaces: Optional[List[Dict[str, Any]]] = None
 
     def interfaces(self) -> List[Dict[str, Any]]:
@@ -144,11 +153,49 @@ class BasePreflight:
                     f"an SSH server listens on {addrs} (turn off macOS Remote Login / Windows OpenSSH Server)"), \
             {"listen_addresses": addrs}
 
+    # ------------------------------------------------------- two-node-wireless only
+    def lab_wifi_device(self) -> str:
+        raise NotImplementedError
+
+    def wifi_lab_hotspot_only(self):
+        """The configured Wi-Fi device is associated to exactly the lab hotspot (SSID + BSSID, WPA2/WPA3)
+        and no other Wi-Fi interface is connected. Unreadable SSID/BSSID fails (fail closed)."""
+        dev, want = self.lab_wifi_device(), self.cfg.lab_network.hotspot
+        others = [i["name"] for i in self.interfaces() if i["kind"] == "wifi" and i["name"] != dev
+                  and (i["connected"] or i.get("link"))]
+        assoc = self.probes.wifi_association(dev)
+        problems = []
+        if others:
+            problems.append(f"other Wi-Fi interfaces connected: {others}")
+        if not assoc.get("ssid") or not assoc.get("bssid"):
+            problems.append(f"the SSID/BSSID of {dev} cannot be read (macOS: see docs/WIRELESS_PROPOSAL.md, "
+                            "'Reading the network name'); refusing to assume it is the lab hotspot")
+        else:
+            if assoc["ssid"] != want.ssid:
+                problems.append(f"{dev} is on a DIFFERENT Wi-Fi network (not the configured lab hotspot)")
+            if assoc["bssid"] != want.bssid:
+                problems.append(f"{dev} is associated to access point {assoc['bssid']}, expected {want.bssid}")
+        if not secure_wifi(assoc.get("security", "")):
+            problems.append(f"Wi-Fi security is {assoc.get('security') or 'unknown'}; WPA2/WPA3 required")
+        return not problems, (f"{dev} associated only to the lab hotspot {want.bssid} "
+                              f"({assoc.get('security')})" if not problems else "; ".join(problems)), \
+            {"device": dev, "bssid": assoc.get("bssid"), "security": assoc.get("security"), "other_wifi": others}
+
+    def no_default_route(self):
+        routes = self.probes.default_routes()
+        bad = offending_default_routes(routes)
+        return not bad, ("no default route: this laptop cannot use the hotspot (or anything else) as a gateway"
+                         if not bad else f"DEFAULT ROUTE present {[(r['iface'], r['gateway']) for r in bad]}: "
+                         "configure the lab Wi-Fi without a router/gateway and DNS"), {"default_routes": routes}
+
     def host_checks(self) -> List[Check]:
         s = self.strict
+        link_check = (_check("wifi_lab_hotspot_only", True, self.wifi_lab_hotspot_only) if self.wireless else
+                      _check("wifi_disconnected", s, self.wifi_disconnected))
+        extra = [_check("no_default_route", True, self.no_default_route)] if self.wireless else []
         return [
             _check("host_offline", s, self.host_offline),
-            _check("wifi_disconnected", s, self.wifi_disconnected),
+            link_check, *extra,
             _check("vpn_tunnels_down", s, self.vpn_down),
             _check("host_ip_forwarding_disabled", s, self.forwarding),
             _check("host_ssh_server_off", s, self.host_ssh_off),
@@ -189,7 +236,13 @@ class AttackerPreflight(BasePreflight):
             problems.append(f"lab address is on '{iface}', expected '{self.net.host_interface}'")
         nic = next((i for i in self.interfaces() if i["name"] == iface), {"kind": "?", "description": ""})
         kind = nic["kind"]
-        if kind in ("wifi", "vpn"):
+        if self.wireless:
+            if kind != "wifi":
+                problems.append(f"two-node-wireless: the lab address must be on the Wi-Fi adapter, not a {kind} interface")
+            extra = [a for a in nic.get("ipv4", []) if a != ip]
+            if extra:
+                problems.append(f"'{iface}' also has {extra}: use only the static lab address (no DHCP from the hotspot)")
+        elif kind in ("wifi", "vpn"):
             problems.append(f"the lab subnet is on a {kind} interface")
         if not self.strict and not HOST_ONLY_RE.search(f"{iface} {nic.get('description', '')}"):
             # single-host mode is only safe when the lab subnet never leaves this computer
@@ -197,6 +250,9 @@ class AttackerPreflight(BasePreflight):
                             f"not on '{iface}'")
         return not problems, (f"lab link on {iface} ({ip})" + (f"; {'; '.join(problems)}" if problems else "")), \
             {"interface": iface, "ip": ip, "kind": kind}
+
+    def lab_wifi_device(self) -> str:
+        return self.net.host_interface
 
     def neighbors_check(self):
         own = [ip for i in self.interfaces() for ip in i["ipv4"]]
@@ -279,12 +335,16 @@ class AttackerPreflight(BasePreflight):
         """Names of the failed checks that forbid sending any packet toward the target."""
         host = host if host is not None else self.host_checks()
         link = link if link is not None else _check("lab_link_configured", True, self.lab_link_check)
-        return [c.name for c in host if c.critical and not c.passed] + ([] if link.passed else [link.name])
+        blockers = [c.name for c in host if c.critical and not c.passed] + ([] if link.passed else [link.name])
+        if self.wireless:  # a shared radio segment: an unknown host on the lab subnet stops everything
+            nb = _check("lab_link_neighbors", True, self.neighbors_check)
+            blockers += [] if nb.passed else [nb.name]
+        return blockers
 
     def role_checks(self, host: List[Check]) -> List[Check]:
         s = self.strict
         link = _check("lab_link_configured", True, self.lab_link_check)
-        checks = [link, _check("lab_link_neighbors", False, self.neighbors_check)]
+        checks = [link, _check("lab_link_neighbors", self.wireless, self.neighbors_check)]
         # Probes that send packets toward the target only run once this laptop is proven isolated and
         # the lab subnet is a directly connected network; otherwise they could leave via another uplink.
         blockers = self.isolation_blockers(host, link)
@@ -337,13 +397,19 @@ class DefenderPreflight(BasePreflight):
     def wifi_devices(self) -> List[str]:
         return [i["name"] for i in self.interfaces() if i["kind"] == "wifi"]
 
+    def lab_wifi_device(self) -> str:
+        return self.vm.bridge_interface
+
     def lab_nic_identity_problems(self) -> List[str]:
         """Fail closed: the configured lab NIC must exist and be a physical Ethernet adapter. The
-        internal T2 link, bridges, Thunderbolt IP ports, Wi-Fi, VPN and other virtual interfaces are refused."""
+        internal T2 link, bridges, Thunderbolt IP ports, Wi-Fi, VPN and other virtual interfaces are refused.
+        two-node-wireless: it must instead be this Mac's Wi-Fi device (pinned to the hotspot by host checks)."""
         dev = self.vm.bridge_interface
         nic = next((i for i in self.interfaces() if i["name"] == dev), None)
         if nic is None:
             return [f"lab NIC '{dev}' not found on this computer (is the Ethernet adapter plugged in?)"]
+        if self.wireless:
+            return [] if nic["kind"] == "wifi" else [f"two-node-wireless: '{dev}' is not the Wi-Fi device"]
         problems = []
         if nic["kind"] in ("wifi", "vpn"):
             problems.append(f"'{dev}' is a {nic['kind']} interface")
@@ -439,8 +505,9 @@ class DefenderPreflight(BasePreflight):
         s = self.strict
         checks = []
         if s:
+            # wireless: the Mac itself must have no address on the shared radio link (only the VM does)
             checks += [_check("lab_nic_link", True, self.lab_nic),
-                       _check("lab_nic_unaddressed", False, self.lab_nic_unaddressed)]
+                       _check("lab_nic_unaddressed", self.wireless, self.lab_nic_unaddressed)]
         checks += [_check("vm_running", True, self.vm_running),
                    _check("vm_virtual_nics_isolated", True, self.vm_nics),
                    _check("vm_admin_plane", True, self.vm_admin_plane),

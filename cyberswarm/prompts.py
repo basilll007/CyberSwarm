@@ -66,6 +66,9 @@ NETWORK_NOTES = {
                     "gateway {gateway}. Blocking that IP affects only the portal and the vault, never your SSH access."),
     "two-node": ("lab clients reach the portal and the vault over the dedicated lab network {lab_subnet}. Your own "
                  "SSH management session uses a separate management network, so blocks never affect your access."),
+    "two-node-wireless": ("lab clients reach the portal and the vault over the dedicated lab network {lab_subnet}. Your "
+                          "own SSH management session uses a separate management network, so blocks never affect "
+                          "your access."),
 }
 
 USER_TEMPLATE = """ITERATION {iteration} of {max_iterations}. Time left: {time_left}s.

@@ -284,7 +284,8 @@ def mgmt_network_problems(nets: Optional[Dict[str, Dict[str, str]]], name: str, 
 def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_devices: List[str],
                   mgmt_network: str = "", mgmt_problems: Optional[List[str]] = None):
     """Return (ok, summary, nics). Allowed: none/hostonly/intnet; in two-node mode also a
-    bridged adapter, but only onto the configured dedicated lab NIC (never Wi-Fi). NAT is never allowed.
+    bridged adapter, but only onto the configured dedicated lab NIC (never Wi-Fi); in two-node-wireless mode
+    only onto the configured Wi-Fi device (pinned to the lab hotspot by the host checks). NAT is never allowed.
     A VirtualBox 7 host-only *network* adapter ("hostonlynetwork", or its modifyvm spelling "hostonlynet")
     is allowed only on the configured
     management network, only when `mgmt_problems` (see mgmt_network_problems) is an empty list, only
@@ -308,20 +309,22 @@ def vm_nic_policy(info: Dict[str, str], mode: str, bridge_interface: str, wifi_d
             elif info.get(f"cableconnected{idx}") != "on":
                 problems.append(f"{key}: management cable is not connected")
             continue
-        if kind == "bridged" and mode == "two-node":
+        if kind == "bridged" and mode in ("two-node", "two-node-wireless"):
             adapter = info.get(f"bridgeadapter{idx}", "")
             dev = adapter.split(":", 1)[0].strip()
             if not bridge_interface or dev != bridge_interface:
                 problems.append(f"{key} bridged to '{adapter}' (only '{bridge_interface}' is allowed)")
-            elif dev in wifi_devices:
+            elif mode == "two-node" and dev in wifi_devices:
                 problems.append(f"{key} bridged to the Wi-Fi device {dev}")
+            elif mode == "two-node-wireless" and dev not in wifi_devices:
+                problems.append(f"{key} bridged to '{dev}', which is not the lab Wi-Fi device")
             continue
         problems.append(f"{key}={kind} is not allowed")
     active = {k: v for k, v in nics.items() if v not in ("none", "null")}
     mgmt = [k for k, v in active.items() if v in ("hostonlynetwork", "hostonlynet")]
     if len(mgmt) > 1:
         problems.append(f"more than one host-only network adapter: {mgmt}")
-    if mode == "two-node" and len([v for v in active.values() if v == "bridged"]) > 1:
+    if mode in ("two-node", "two-node-wireless") and len([v for v in active.values() if v == "bridged"]) > 1:
         problems.append("more than one bridged adapter")
     ok = bool(active) and not problems
     summary = "VM NICs: " + ", ".join(f"{k}={v}" + (f"({info.get('bridgeadapter' + k[3:], '')})" if v == "bridged" else "")

@@ -7,13 +7,18 @@ role: attacker
 lab_network:
   # two-node   : two laptops joined ONLY by a dedicated cable (or an offline switch); both laptops offline.
   # single-host: v1 layout on one computer (defender VM on a host-only network of the same machine).
+  # two-node-wireless: PROPOSAL, not approved for agent runs; see docs/WIRELESS_PROPOSAL.md. Needs
+  #   host_interface: "Wi-Fi" and the hotspot block below (static 10.56.0.1/24 on Wi-Fi, no gateway, no DNS).
   mode: two-node
   subnet: 10.56.0.0/24          # dedicated lab link, RFC 1918 only, nothing else on it
   target_ip: 10.56.0.10         # the defender VM's lab-link address = the ONLY target the gates can reach
   referee_port: 9090            # round/flag referee on the VM; reachable by this orchestrator, firewalled from containers
   attacker_host_ip: 10.56.0.1   # this laptop's static address on the lab link
   host_interface: ""            # optional: Windows adapter name of the lab NIC, e.g. "Ethernet"; empty = find by subnet
-  expected_peers: [10.56.0.10]  # anything else seen on the lab link is reported as a warning
+  expected_peers: [10.56.0.10]  # anything else seen on the lab link is reported as a warning (critical in wireless mode)
+  # hotspot:                    # two-node-wireless only: the dedicated offline phone hotspot (both laptops identical)
+  #   ssid: "<hotspot name>"
+  #   bssid: "<hotspot MAC, e.g. 12:34:56:78:9a:bc>"   # phone: hotspot "MAC address type" = Device MAC
 
 llm:                            # local Ollama on THIS laptop, loopback only (preflight fails otherwise)
   host: http://127.0.0.1:11434

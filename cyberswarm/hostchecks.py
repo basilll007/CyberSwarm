@@ -164,6 +164,90 @@ def parse_ip_neigh(text: str) -> List[Dict[str, str]]:
     return out
 
 
+REDACTED_RE = re.compile(r"redacted|^\s*$", re.I)
+# Default routes that never carry traffic off this computer: interface-scoped ("I" flag) defaults that
+# macOS adds for its own system tunnels (utunN, link-local) and for VirtualBox host-only vmnet bridges.
+MACOS_HARMLESS_SCOPED_DEFAULT_IF_RE = re.compile(r"^(utun\d+|bridge1\d\d)$")
+
+
+def _clean_bssid(value: str) -> str:
+    parts = (value or "").strip().lower().replace("-", ":").split(":")
+    if len(parts) != 6:
+        return ""
+    try:
+        return ":".join(f"{int(p, 16):02x}" for p in parts)
+    except ValueError:
+        return ""
+
+
+def parse_ipconfig_summary(text: str) -> Dict[str, str]:
+    """macOS `ipconfig getsummary <dev>` -> {ssid, bssid, security}. macOS 14.4+ prints '<redacted>' for
+    SSID/BSSID unless they may be shown; such values are returned as '' (the caller fails closed)."""
+    out = {"ssid": "", "bssid": "", "security": ""}
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*(SSID|BSSID|Security)\s*:\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        key, val = m.group(1).lower(), m.group(2)
+        if REDACTED_RE.search(val):
+            val = ""
+        out[key] = _clean_bssid(val) if key == "bssid" else val
+    return out
+
+
+def parse_netsh_wlan(text: str) -> List[Dict[str, str]]:
+    """Windows `netsh wlan show interfaces` (English) -> [{name, state, ssid, bssid, security}]."""
+    rows: List[Dict[str, str]] = []
+    cur: Optional[Dict[str, str]] = None
+    for line in (text or "").splitlines():
+        m = re.match(r"^\s*([A-Za-z][A-Za-z ]*?)\s*:\s(.*?)\s*$", line)
+        if not m:
+            continue
+        key, val = m.group(1).strip().lower(), m.group(2)
+        if key == "name":
+            cur = {"name": val, "state": "", "ssid": "", "bssid": "", "security": ""}
+            rows.append(cur)
+        elif cur is None:
+            continue
+        elif key == "state":
+            cur["state"] = val.lower()
+        elif key == "ssid":
+            cur["ssid"] = val
+        elif key in ("bssid", "ap bssid"):
+            cur["bssid"] = _clean_bssid(val)
+        elif key == "authentication":
+            cur["security"] = val
+    return rows
+
+
+def secure_wifi(security: str) -> bool:
+    """WPA2 or WPA3 only; open, WEP and WPA(1) networks are refused."""
+    s = (security or "").upper().replace("-", "_").replace(" ", "_")
+    return bool(re.search(r"WPA2|WPA3|SAE", s)) and not re.search(r"OPEN|WEP|NONE", s)
+
+
+def parse_netstat_defaults(text: str) -> List[Dict[str, str]]:
+    """macOS `netstat -rn` -> every default route [{gateway, flags, iface}] (IPv4 and IPv6)."""
+    out = []
+    for line in (text or "").splitlines():
+        cols = line.split()
+        if len(cols) >= 4 and cols[0] == "default":
+            out.append({"gateway": cols[1], "flags": cols[2], "iface": cols[3]})
+    return out
+
+
+def offending_default_routes(routes: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Default routes that could carry traffic off this computer (everything except macOS
+    interface-scoped defaults of system tunnels and host-only bridges)."""
+    bad = []
+    for r in routes:
+        scoped = "I" in (r.get("flags") or "")
+        if scoped and MACOS_HARMLESS_SCOPED_DEFAULT_IF_RE.match(r.get("iface") or ""):
+            continue
+        bad.append(r)
+    return bad
+
+
 def lab_neighbors(neighbors: List[Dict[str, str]], subnet: str, own_ips: Iterable[str]) -> List[str]:
     net = ipaddress.IPv4Network(subnet)
     own = set(own_ips)
@@ -283,6 +367,40 @@ class HostProbes:
         return linux_interfaces(checked(run(["ip", "-4", "-o", "addr", "show"]), "ip addr").stdout,
                                 [p.parent.name for p in Path("/sys/class/net").glob("*/wireless")],
                                 [p.parent.name for p in Path("/sys/class/net").glob("*/device")])
+
+    def default_routes(self) -> List[Dict[str, str]]:
+        """Every IPv4/IPv6 default route of this computer: [{gateway, flags, iface}]."""
+        if IS_WINDOWS:
+            cmd = ("Get-NetRoute -DestinationPrefix '0.0.0.0/0','::/0' -ErrorAction Stop | Select-Object "
+                   "@{n='gateway';e={\"$($_.NextHop)\"}},@{n='iface';e={\"$($_.InterfaceAlias)\"}} | "
+                   "ConvertTo-Json -Compress")
+            rows = parse_ps_json(checked(powershell(PS_NONE_OK.format(cmd=cmd)), "Get-NetRoute").stdout)
+            return [{"gateway": r.get("gateway", ""), "flags": "", "iface": r.get("iface", "")} for r in rows]
+        if IS_MACOS:
+            return parse_netstat_defaults(checked(run(["netstat", "-rn"]), "netstat -rn").stdout)
+        rows = []
+        for fam in ("-4", "-6"):
+            for line in lines(checked(run(["ip", fam, "route", "show", "default"]), "ip route").stdout):
+                cols = line.split()
+                rows.append({"gateway": cols[cols.index("via") + 1] if "via" in cols else "",
+                             "flags": "", "iface": cols[cols.index("dev") + 1] if "dev" in cols else ""})
+        return rows
+
+    def wifi_association(self, device: str) -> Dict[str, str]:
+        """{ssid, bssid, security} of the Wi-Fi network `device` is associated with. Raises ProbeFailed
+        when the operating system does not reveal them (the check then fails closed)."""
+        if IS_WINDOWS:
+            out = checked(run(["netsh", "wlan", "show", "interfaces"]), "netsh wlan show interfaces").stdout
+            row = next((r for r in parse_netsh_wlan(out) if r["name"] == device), None)
+            if row is None:
+                raise ProbeFailed(f"netsh did not report the Wi-Fi interface '{device}' (Windows 11 24H2+: "
+                                  "Location services must be on for desktop apps)")
+            if row["state"] != "connected":
+                raise ProbeFailed(f"Wi-Fi interface '{device}' is {row['state'] or 'not connected'}")
+            return {k: row[k] for k in ("ssid", "bssid", "security")}
+        if IS_MACOS:
+            return parse_ipconfig_summary(checked(run(["ipconfig", "getsummary", device]), "ipconfig").stdout)
+        raise ProbeFailed("Wi-Fi association is only read on Windows and macOS")
 
     def neighbors(self) -> List[Dict[str, str]]:
         if IS_WINDOWS:

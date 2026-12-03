@@ -45,16 +45,37 @@ def host_in(ip: str, network: str, what: str) -> str:
     return str(addr)
 
 
+BSSID_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+TWO_NODE_MODES = ("two-node", "two-node-wireless")
+
+
+class LabHotspot(BaseModel):
+    """two-node-wireless only: the dedicated, offline phone hotspot that carries the lab link.
+    Preflight fails unless this laptop's Wi-Fi is associated to exactly this SSID *and* BSSID with WPA2/WPA3."""
+    model_config = ConfigDict(extra="forbid")
+    ssid: str = Field(min_length=1, max_length=32)
+    bssid: str
+
+    @field_validator("bssid")
+    @classmethod
+    def _bssid(cls, v: str) -> str:
+        v = v.strip().lower().replace("-", ":")
+        if not BSSID_RE.fullmatch(v) or v in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
+            raise ValueError("hotspot.bssid must be the access point's MAC address, e.g. 12:34:56:78:9a:bc")
+        return v
+
+
 class LabNetwork(BaseModel):
     """The only network the attack plane may touch."""
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["two-node", "single-host"] = "two-node"
+    mode: Literal["two-node", "two-node-wireless", "single-host"] = "two-node"
     subnet: str
     target_ip: str
     referee_port: int = Field(9090, ge=1024, le=65535)
     attacker_host_ip: Optional[str] = None
     host_interface: str = ""
     expected_peers: List[str] = Field(default_factory=list)
+    hotspot: Optional[LabHotspot] = None
 
     @field_validator("subnet")
     @classmethod
@@ -76,6 +97,13 @@ class LabNetwork(BaseModel):
             if self.attacker_host_ip == self.target_ip:
                 raise ValueError("attacker_host_ip and target_ip must differ")
         self.expected_peers = [host_in(p, self.subnet, "expected peer") for p in self.expected_peers]
+        if self.mode == "two-node-wireless":
+            if self.hotspot is None:
+                raise ValueError("two-node-wireless mode requires lab_network.hotspot (ssid and bssid of the lab hotspot)")
+            if not self.attacker_host_ip:
+                raise ValueError("two-node-wireless mode requires lab_network.attacker_host_ip")
+        elif self.hotspot is not None:
+            raise ValueError("lab_network.hotspot is only allowed in two-node-wireless mode")
         return self
 
 
@@ -256,7 +284,9 @@ class Config(BaseModel):
         if self.attacker is not None:
             if lab.overlaps(ipaddress.IPv4Network(self.attacker.container_subnet)):
                 raise ValueError("the container subnet must not overlap the lab subnet")
-        if self.defender is not None and self.lab_network.mode == "two-node":
+        if self.attacker is not None and self.wireless and not self.lab_network.host_interface:
+            raise ValueError("two-node-wireless mode: lab_network.host_interface (this laptop's Wi-Fi adapter) is required")
+        if self.defender is not None and self.two_node:
             if lab.overlaps(ipaddress.IPv4Network(self.defender.vm.mgmt_subnet)):
                 raise ValueError("two-node mode: the management (host-only) subnet must differ from the lab link")
             if not self.defender.vm.bridge_interface:
@@ -273,7 +303,12 @@ class Config(BaseModel):
 
     @property
     def two_node(self) -> bool:
-        return self.lab_network.mode == "two-node"
+        """Both laptops: every host check is critical (wired and wireless)."""
+        return self.lab_network.mode in TWO_NODE_MODES
+
+    @property
+    def wireless(self) -> bool:
+        return self.lab_network.mode == "two-node-wireless"
 
     @property
     def experiments_dir(self) -> Path:

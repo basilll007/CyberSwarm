@@ -11,6 +11,10 @@ lab_network:
   target_ip: 10.56.0.10         # the VM's lab-link address (bridged adapter)
   referee_port: 9090
   attacker_host_ip: 10.56.0.1   # used only to prove the VM cannot reach the attacker laptop's Ollama
+  # two-node-wireless (PROPOSAL, not approved for agent runs; docs/WIRELESS_PROPOSAL.md): set mode, the hotspot
+  # block, and vm.bridge_interface: en0 (Wi-Fi, IPv4 and IPv6 off on the Mac). Everything else is unchanged.
+  # mode: two-node-wireless
+  # hotspot: {ssid: "<hotspot name>", bssid: "<hotspot MAC>"}
 
 llm:                            # local Ollama on THIS laptop, loopback only
   host: http://127.0.0.1:11434

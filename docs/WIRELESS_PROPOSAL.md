@@ -1,84 +1,154 @@
-# Proposal: Android-hotspot (wireless) lab link
+# Proposal: `two-node-wireless` mode (dedicated offline Android hotspot)
 
-**Status: proposal only, not implemented.** The supported lab link is still the dedicated Ethernet
-cable (`docs/SETUP_MACOS.md`, `docs/SETUP_WINDOWS.md`). Nothing in this document changes code,
-configuration or preflight behaviour.
+**Status (2026-12-03): implemented as a separate, opt-in mode and validated with synthetic fixtures
+and read-only probes on the Mac. It is not validated on the two laptops yet and not approved for
+agent runs.** The wired `two-node` mode (cable) is unchanged and remains the fallback.
+`docs/SAFETY_POLICY.md` is unchanged. §6 has the amendment the project owner would have to adopt
+before any agent runs over the hotspot.
+
+The professor requires an isolated laboratory without internet access; Ethernet itself is not
+required. This mode tries to give the same guarantees over a phone hotspot. It does not trust the
+phone for any of them.
 
 ## 1. Short answer
 
-**A phone hotspot cannot preserve all of the existing isolation guarantees as they are written
-today.** It is possible to design checks that are *as strict in spirit*, but only by replacing four
-critical preflight checks and one rule of `docs/SAFETY_POLICY.md`. AGENTS.md (hard rule 2) forbids
-relaxing those checks. Using the hotspot therefore needs an explicit decision by the project owner,
-and new checks must be implemented and tested first. Until then, **Ethernet stays the primary link**.
+* **Can the hotspot keep every existing guarantee?** It can keep all of them except one: "lab traffic
+  never crosses a shared or radio medium". The rest hold, either unchanged or through stricter
+  replacement checks (§2). The remaining residual risk is the phone itself (§3).
+* **Does disabling mobile data prove isolation?** No, and this design never relies on it. Neither
+  laptop has a default route or a DNS server and the VM has none either, so they cannot use the phone
+  as a gateway even if it had one. Preflight then *measures* that the laptop is offline.
+* **Is it feasible?** That is unknown until both laptops are tested (§5). The two open questions are
+  whether the phone forwards traffic between its clients and whether VirtualBox bridging over a
+  MacBook's Wi-Fi works reliably.
 
-## 2. What the current design guarantees, and what Wi-Fi changes
+## 2. Guarantees: wired mode vs. wireless mode
 
-| Guarantee today (Ethernet) | Enforced by | With the Android hotspot |
+| Guarantee | `two-node` (cable) | `two-node-wireless` |
 |---|---|---|
-| Neither laptop has Wi-Fi connected | `wifi_disconnected` (critical, both laptops) | **Fails by design**: the Wi-Fi *is* the lab link |
-| Lab link is a physical Ethernet adapter | `lab_nic_link` (Mac), `lab_link_check` refuses a `wifi` interface (Windows) | **Fails by design** |
-| The VM is never bridged onto Wi-Fi | `vm_virtual_nics_isolated` | **Fails by design**: the VM would have to be bridged to `en0` |
-| Only the two laptops share the lab link | physical cable: there is nothing else on it | A **third device** is always present: the phone, which is the DHCP server, default gateway and DNS server, and which runs apps. Any device that knows the hotspot password can also join. |
-| No route anywhere | VM: no gateway, `ufw deny outgoing`. Laptops: `host_offline`, no forwarding | Laptops get a **DHCP default route and DNS server via the phone**. "No internet" then depends on the phone keeping mobile data and Wi-Fi sharing off, which the laptops can only *test*, not *control*. |
-| Lab traffic stays off the air | cable | Traffic is **radio**, protected only by WPA2/WPA3 and the hotspot password |
-| SAFETY_POLICY §2.3: "never over … Wi-Fi or any shared network" | policy | **Contradicted** unless the policy is amended for a dedicated, offline hotspot |
+| Laptop has no internet (TCP + DNS probes) | `host_offline` | **unchanged** (`host_offline`, critical) |
+| Laptop cannot route anywhere | Wi-Fi off; no internet uplink | **new** `no_default_route` (critical): no IPv4/IPv6 default route at all. The Wi-Fi adapter is configured with no router and no DNS, so the phone is never a gateway |
+| Lab link is only the lab link | `wifi_disconnected`, physical Ethernet NIC | **replaced** by `wifi_lab_hotspot_only` (critical): Wi-Fi associated to the configured hotspot **SSID and BSSID**, WPA2/WPA3 only, and no other Wi-Fi connected. **If the OS hides the SSID/BSSID, the check fails** |
+| Attacker lab address | static, on Ethernet | static `10.56.0.1/24` on the configured Wi-Fi adapter, and **no other address on it** (no DHCP lease from the phone) |
+| Mac is not on the lab link | `lab_nic_unaddressed` (warning) | `lab_nic_unaddressed` is **critical**: IPv4 off on the Mac's Wi-Fi; only the VM is on the link |
+| No unknown host on the lab subnet | `lab_link_neighbors` (warning) | **critical**, and it blocks every packet to the target when it fails |
+| VM bridged only onto the lab NIC | only onto the configured physical Ethernet, never Wi-Fi | only onto the configured **Wi-Fi** device (pinned by the checks above); NAT is still refused |
+| VM routes nowhere, firewall, no internet | `vm_network_locked_down`, `vm_isolation_probe` | **unchanged** (same `vm_setup.sh`, same checks) |
+| Admin SSH only on host-only `192.168.56.0/24` | ufw, `target_admin_ssh_not_exposed` | **unchanged**. The management network is never bridged |
+| Ollama only on `127.0.0.1`, dashboards on `127.0.0.1` | critical checks / fixed binding | **unchanged** |
+| No SSH server on either laptop | `host_ssh_server_off` | **unchanged** |
+| Containers' egress firewall, gates, referee commitment, `NetPolicy` | | **unchanged** |
+| No packet to the target before the laptop is proven isolated | `isolation_blockers` | **unchanged**, now also covering the new checks and unknown neighbours |
+| Lab traffic is not on a radio/shared medium | the cable | **NOT kept.** Traffic is radio, protected by WPA2/WPA3. The phone (the access point) sees all of it |
 
-Unchanged by Wi-Fi (they still hold): Ollama on `127.0.0.1` only, dashboards on `127.0.0.1` only,
-admin SSH only on the VM's host-only NIC (`192.168.56.0/24`, never bridged), the gates' allowlists,
-the referee commitment, `NetPolicy` egress allowlists, and the VM's `ufw` policy (lab ports only on
-the lab NIC, SSH only on the management NIC).
+The code is in `cyberswarm/config.py` (mode and `hotspot` block), `cyberswarm/hostchecks.py` (read-only
+probes: `ipconfig getsummary`, `netstat -rn`, `netsh wlan show interfaces`, `Get-NetRoute`),
+`cyberswarm/preflight.py` and `cyberswarm/defender_lab.py` (`vm_nic_policy`). Tests are in
+`tests/test_wireless_mode.py`.
 
-## 3. Technical feasibility, still to be verified
+## 3. The phone: an unmanaged third device and possible gateway
 
-Nothing below has been measured yet. These are known risk points to **test** before any decision.
+| Risk | Mitigation | Residual |
+|---|---|---|
+| Phone gains an upstream (mobile data or Wi-Fi sharing turned on, or an OS feature) | Laptops: no default route, no DNS (`no_default_route`, `host_offline`). VM: no route, ufw `deny outgoing`, `vm_isolation_probe`. Containers: iptables default DROP. None of these depend on the phone | none for the lab hosts |
+| Other devices join the hotspot | WPA2/WPA3 with a long random password, "allowed devices only" / max. 2 clients if the phone offers it. A device on the lab subnet trips `lab_link_neighbors` | a device that stays off `10.56.0.0/24` is not seen by the laptops |
+| Wrong network joined (e.g. university Wi-Fi) | SSID **and** BSSID pinned on both laptops; open/WEP/WPA1 refused | none if the check passes |
+| Evil twin (same SSID) | BSSID pinning plus the WPA2/WPA3 password | needs the hotspot password |
+| Phone reaches the laptops' services | Mac: no IP on Wi-Fi; Ollama and dashboards on loopback; no SSH server. Windows: same loopback bindings, Wi-Fi network profile **Public**, no SSH server. VM: only lab ports on the lab NIC | the phone can reach the VM's lab ports (8080/3030/9090) like any lab client |
+| Phone reads or changes traffic (it is the access point) | none possible: it terminates WPA2 | **accepted residual risk**: the exercise contains only synthetic data |
 
-1. **Client-to-client traffic on the hotspot.** Many Android builds forward traffic between hotspot
-   clients, but some vendors or versions isolate clients. Test: both laptops on the hotspot, then
-   `ping` from one laptop to the other's hotspot address. If this fails, the wireless design is
-   impossible.
-2. **VirtualBox bridged networking over Wi-Fi on macOS.** Wi-Fi access points normally accept frames
-   only from the associated client's MAC address. VirtualBox works around this for bridging onto a
-   wireless NIC by rewriting the VM's MAC address, and this is known to be less reliable than
-   Ethernet (ARP and DHCP problems). It must be tested on this Mac with VirtualBox 7.2. Test: VM
-   bridged to `en0`, attacker laptop reaches `10.56.0.10:8080`.
-3. **Addressing.** The hotspot hands out its own subnet (often randomised on recent Android). The
-   lab would keep static `10.56.0.0/24` addresses as a *second* address on the Wi-Fi interfaces.
-   This only works if the phone passes frames between clients regardless of IP subnet (see 1).
-4. **Docker Desktop on Windows.** The attacker containers reach the lab through the Windows host.
-   Whether that path works over a Wi-Fi interface with an additional static address must be tested.
+Phone settings (operator, before every session): mobile data **off**, Wi-Fi client (upstream) **off**,
+USB/Bluetooth tethering **off**, airplane mode **on** if the phone still allows the hotspot in it.
+Hotspot: WPA2/WPA3, new long password, 5 GHz if offered, "MAC address type" = **Device MAC** (or the
+BSSID changes every time; pinning would then fail closed), auto-off timeout disabled, max. connections 2.
 
-## 4. What an equally strict wireless profile would require (if approved)
+## 4. Validated so far (2026-12-03, Mac only, no hotspot connected)
 
-A separate, explicit mode (for example `lab_network.mode: two-node-hotspot`), never a flag that
-skips checks. The Ethernet mode stays unchanged. Each laptop would fail closed unless **all** of
-these hold:
+* `tests/test_wireless_mode.py`: 23 tests, all passing. They cover the parsers on recorded-format output
+  (macOS `ipconfig getsummary` including the `<redacted>` form, `netstat -rn`, Windows `netsh wlan`),
+  config validation, and both preflights passing or failing closed. Failure cases: wrong SSID, evil twin
+  (wrong BSSID), open network, hidden SSID, netsh refused, second Wi-Fi radio, phone as gateway, internet
+  reachable, DHCP lease on the lab Wi-Fi, lab address not on Wi-Fi, a third host on the lab subnet, Ollama
+  exposed, Mac addressed on Wi-Fi, Mac Wi-Fi without link, VM bridged to the wrong NIC, VM with NAT. On
+  every failure, nothing is sent toward the target. A mutation check (disabling the BSSID and
+  default-route checks) made the tests fail as expected.
+* The new probes on the real Mac (read-only, while it was on home Wi-Fi):
+  * `default_routes()` flagged exactly the two home-network defaults on `en0` and correctly ignored
+    the interface-scoped `bridge100` (host-only) and `utun0–3` (system) defaults;
+  * `wifi_association("en0")` read the security mode (`WPA2_PSK`), but SSID and BSSID came back
+    **`<redacted>`**, so the check fails closed.
+* Not measured yet: anything involving the hotspot or the Windows laptop.
 
-* Wi-Fi is associated to the **configured SSID and BSSID** (the phone), with WPA2/WPA3. Anything
-  else fails, including an open network or a different access point.
-* `host_offline` still passes: no TCP to public addresses and no DNS resolution. This would be
-  tightened: no DNS server, or the phone's DNS must fail to resolve.
-* The default route via the phone is removed, or preflight proves the gateway has no upstream.
-  Removing it is a host network change and needs the operator.
-* The neighbour table on the lab subnet contains only the expected peer, plus the phone's address
-  on the hotspot subnet. `expected_peers` already does this on the attacker side, and a Mac-side
-  equivalent would be added.
-* Mac: the VM's bridged adapter is allowed onto Wi-Fi **only** in this mode and only onto the
-  configured Wi-Fi device. All other NIC policy checks stay as they are.
-* The VM `ufw` rules and admin plane are unchanged. The host-only management network is not
-  touched.
-* Tests for every accepted and refused case, as AGENTS.md requires.
+### Reading the network name on macOS 26 (blocking for the Mac side)
 
-Estimated work: about a day of code and tests, plus a live test session with both laptops and the
-phone. There is residual risk the checks cannot remove: the phone is an unmanaged third device on
-the lab segment.
+macOS 14.4 and later hide SSID and BSSID from command-line tools. To be tested by the operator once
+(it changes a system setting, so it needs approval and sudo): `sudo ipconfig setverbose 1`, then
+`ipconfig getsummary en0`. This is reported to make the values visible. Undo with
+`sudo ipconfig setverbose 0`. If SSID and BSSID stay hidden on macOS 26, the Mac cannot prove which
+network it is on. The wireless mode then stays unusable on the Mac, and the cable is the way to run
+the demo.
 
-## 5. Recommendation
+On Windows 11 24H2 and later, `netsh wlan show interfaces` needs *Location services* (and "Let desktop
+apps access your location") to be on. Otherwise the check also fails closed.
 
-1. Use the **Ethernet cable** for the classroom demonstration. It is implemented, tested, and needs
-   only the USB-C/Thunderbolt Ethernet adapter on the Mac.
-2. If the adapter cannot be obtained, run the feasibility tests in section 3 first (about 15
-   minutes, no code changes). Then decide whether to approve the wireless profile in section 4,
-   including amending SAFETY_POLICY §2.3.
-3. Do **not** connect the laptops through the hotspot while the current preflights are in force.
-   They will (correctly) refuse to run.
+## 5. Live validation with both laptops (about 20 minutes, harmless, no agents)
+
+Every step only reads state or uses the existing preflight probes. No agent is started until **all**
+of steps 1–6 pass, and §6 has been adopted.
+
+**Mac (defender)**
+1. VM powered off. Then: `VBoxManage modifyvm CyberSwarm-Defender --nic2 bridged --bridgeadapter2 en0 --nicpromisc2 deny --cableconnected2 on`
+   (NIC2 is pre-staged as "not attached"; `vm_setup.sh` has already configured `enp0s8`).
+2. Join the hotspot, then `networksetup -setv4off Wi-Fi` and `networksetup -setv6off Wi-Fi`. In
+   `config/defender.yaml`: `mode: two-node-wireless`, the `hotspot` block, `bridge_interface: en0`.
+   Start the VM. Run `uv run --offline --locked python -m cyberswarm defender preflight` → `PASSED`.
+
+**Windows (attacker)**
+3. Join the hotspot. Then, in an administrator PowerShell:
+   ```powershell
+   netsh interface ipv4 set address name="Wi-Fi" static 10.56.0.1 255.255.255.0
+   netsh interface ipv4 set dnsservers name="Wi-Fi" source=static address=none
+   Disable-NetAdapterBinding -Name "Wi-Fi" -ComponentID ms_tcpip6
+   Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Public
+   ```
+   In `config/attacker.yaml`: `mode: two-node-wireless`, `host_interface: "Wi-Fi"`, the same `hotspot` block.
+4. Run `uv run --offline --locked python -m cyberswarm attacker preflight` → `PASSED`. This is the
+   client-to-client test: `target_is_cyberswarm_lab` can only pass if the phone forwards traffic
+   between its clients **and** VirtualBox bridging over the Mac's Wi-Fi works.
+
+**Both**
+5. `uv run python -m pytest -m two_node -q` on each laptop → all pass.
+6. Negative checks. Each must turn the preflight to `FAILED`:
+   * switch one laptop to another Wi-Fi network → `wifi_lab_hotspot_only`;
+   * Windows: `netsh interface ipv4 set address name="Wi-Fi" dhcp` → `no_default_route` /
+     `lab_link_configured`. Then restore the static address;
+   * Mac: `networksetup -setdhcp Wi-Fi` → `no_default_route` / `lab_nic_unaddressed`. Then `-setv4off` again.
+7. Record each result in `docs/TEST_RESULTS.md`, copying the preflight evidence from
+   `experiments/preflight/`.
+
+If step 4 fails (client isolation, or VirtualBox bridging over Wi-Fi), the wireless design is not
+feasible on this hardware. Use the cable.
+
+Afterwards: Windows `netsh interface ipv4 set address name="Wi-Fi" dhcp`,
+`netsh interface ipv4 set dnsservers name="Wi-Fi" source=dhcp`,
+`Enable-NetAdapterBinding -Name "Wi-Fi" -ComponentID ms_tcpip6`; Mac `networksetup -setdhcp Wi-Fi`,
+`networksetup -setv6automatic Wi-Fi`.
+
+## 6. Policy amendment needed before agent runs (owner decision, not applied)
+
+`docs/SAFETY_POLICY.md` §2.3 currently says never over Wi-Fi. Agent runs in `two-node-wireless` mode
+need the owner to add, for example:
+
+> *Exception:* a dedicated phone hotspot used for nothing else may carry the lab link in
+> `two-node-wireless` mode only. Its mobile data, upstream Wi-Fi and tethering are off, it uses
+> WPA2/WPA3 with a password used for nothing else, and the full live validation in
+> `docs/WIRELESS_PROPOSAL.md` §5 has passed on this hardware. Every check of that mode must pass
+> before each run. Lab traffic is then radio traffic visible to the phone; only synthetic data may
+> cross it.
+
+## 7. Recommendation
+
+1. Run the macOS SSID test (§4) first, because it decides whether the Mac side can work at all.
+2. When the Windows laptop is available, run §5. It needs no code changes.
+3. Only if §5 passes completely: adopt §6, then run one `--dev` rehearsal, then the demo.
+4. Keep the cable and the USB-C Ethernet adapter in the bag as the fallback. The wired mode is unchanged.
