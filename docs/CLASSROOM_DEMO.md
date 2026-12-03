@@ -17,7 +17,7 @@ fallback (`mode: two-node`). The hotspot mode is **not approved for agent runs**
 Until then, its preflight is used for validation only. Startup details: [STARTUP.md](STARTUP.md); Mac
 offline commands: [OFFLINE_DEFENDER_MAC.md](OFFLINE_DEFENDER_MAC.md).
 
-**Mac (defender):** Wi-Fi joined only to the hotspot, IPv4/IPv6 off (fallback: Wi-Fi off, cable) → VM running →
+**Mac (defender):** Wi-Fi joined only to the hotspot, manual `10.56.0.2/24` without router, IPv6 off (fallback: Wi-Fi off, cable) → VM running →
 `uv run --offline --locked python -m cyberswarm defender preflight` shows `PASSED` → `scripts/defender_demo.sh`.
 
 **Windows (attackers):** Wi-Fi joined only to the hotspot, static `10.56.0.1/24`, no gateway or DNS
@@ -33,7 +33,7 @@ Before the class, every box must be ticked. Items already done are ticked; do no
 - [x] repository, `uv sync --locked`, `config/attacker.yaml`, DPAPI keys, container image built
 - [x] Ollama restricted to 127.0.0.1; live attacker tests pass (`-m attacker_node`, 5/5)
 - [ ] pull branch `macos-defender-fixes`; `config/attacker.yaml`: `mode: two-node-wireless`,
-      `host_interface: "Wi-Fi"`, `hotspot` block (WIRELESS_PROPOSAL.md §5)
+      `host_interface: "Wi-Fi"`, `expected_peers: [10.56.0.10, 10.56.0.2]`, `hotspot` block (WIRELESS_PROPOSAL.md §5)
 
 **Defender laptop (MacBook)**
 - [x] repository + `uv sync --locked` + `config/defender.yaml` (SETUP_MACOS.md §7)
@@ -63,7 +63,7 @@ Before the class, every box must be ticked. Items already done are ticked; do no
 
 1. **Phone:** hotspot on, mobile data off, Wi-Fi sharing off, auto-off disabled, WPA3/WPA2 with the
    private passphrase. (Fallback: connect the Ethernet cable instead.)
-2. **Laptops:** join only the hotspot, configured as in WIRELESS_PROPOSAL.md §5 (Windows static `10.56.0.1/24`; Mac Wi-Fi IPv4/IPv6 off).
+2. **Laptops:** join only the hotspot, configured as in WIRELESS_PROPOSAL.md §5 (Windows static `10.56.0.1/24`; Mac Wi-Fi manual `10.56.0.2/24`, no router, IPv6 off).
    Quit all VPN and overlay clients. **Never** join the room's Wi-Fi. Check that the phone's client
    list shows only the two laptops.
 3. Attacker laptop: start Docker Desktop and wait until it is running.

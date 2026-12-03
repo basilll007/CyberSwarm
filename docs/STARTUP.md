@@ -13,7 +13,7 @@ Until then, the steps below are for that validation only.
 1. Phone: hotspot on, mobile data off, Wi-Fi sharing off, auto-off disabled.
 2. Windows: Wi-Fi static `10.56.0.1/24`, no gateway or DNS (SETUP_WINDOWS.md §4); join only the
    hotspot.
-3. Mac: join only the hotspot, then `networksetup -setv4off Wi-Fi` and `networksetup -setv6off Wi-Fi`
+3. Mac: join only the hotspot, then `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0` (no router) and `networksetup -setv6off Wi-Fi`
    (WIRELESS_PROPOSAL.md §5).
 4. Both laptops: Tailscale and any VPN disconnected.
 

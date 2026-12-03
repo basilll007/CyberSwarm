@@ -25,7 +25,8 @@ refused until you fill them in. VM adapter 2 stays "Not attached" until the two-
    `BSSID` from step 3. Save.
 5. Make it the active config, and keep the wired one:
    `cp config/defender.yaml config/defender.wired.yaml && cp config/defender.wireless.yaml config/defender.yaml`
-6. No address on the radio link: `networksetup -setv4off Wi-Fi && networksetup -setv6off Wi-Fi`.
+6. Only the static lab address, with no router and no DNS: `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0 && networksetup -setv6off Wi-Fi`.
+   (macOS reports the Wi-Fi name only while Wi-Fi has an IP configuration, so IPv4 cannot be turned off.)
 7. `uv run --offline --locked python -m cyberswarm defender preflight`. Before the two-laptop test, one
    failure is expected: `vm_network_locked_down` ("lab address 10.56.0.10 not configured"), because
    adapter 2 is not attached. Every other check must PASS, in particular `host_offline`,
@@ -100,16 +101,16 @@ Each run writes `experiments/runs/run-<time>-defender…/` (dev runs: `experimen
 
 | Check / symptom | Meaning | Fix |
 |---|---|---|
-| `host_offline` | the Mac reached the internet | disconnect every uplink; wireless mode: Wi-Fi joined only to the lab hotspot with IPv4/IPv6 off |
+| `host_offline` | the Mac reached the internet | disconnect every uplink; wireless mode: Wi-Fi joined only to the lab hotspot, manual `10.56.0.2/24` without router, IPv6 off |
 | `wifi_disconnected` (cable mode) | Wi-Fi is connected | turn Wi-Fi off |
 | `wifi_lab_hotspot_only` (wireless) | not on the pinned hotspot, or the SSID/BSSID cannot be read (macOS 26 hides them) | join the lab hotspot; check `hotspot.ssid`/`bssid`; test the shortcut: `shortcuts run "CyberSwarm Wi-Fi" --output-path - --output-type public.plain-text` must print `SSID=`/`BSSID=` (WIRELESS_PROPOSAL.md §4) |
-| `no_default_route` (wireless) | the Mac has a gateway | `networksetup -setv4off Wi-Fi` and `networksetup -setv6off Wi-Fi` |
+| `no_default_route` (wireless) | the Mac has a gateway | `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0` (no router), `networksetup -setv6off Wi-Fi` |
 | `vpn_tunnels_down` | a VPN/overlay is up | quit the VPN client |
 | `host_ssh_server_off` | Remote Login is on | System Settings → General → Sharing → Remote Login off |
 | `ollama_local_model` | Ollama not running or model missing | `open -a Ollama`; `ollama list`. **Do not pull during the demo** |
 | `ollama_listener_loopback_only` | Ollama exposed to the network | Ollama settings: "Expose Ollama to the network" off; quit and restart Ollama |
 | `lab_nic_link` | the configured lab NIC has no link | wireless: Wi-Fi associated to the hotspot; cable: plugged in |
-| `lab_nic_unaddressed` | the Mac has an address on the lab link | `networksetup -setv4off Wi-Fi` |
+| `lab_nic_unaddressed` | cable: the Mac has an address on the lab link (warning). Wireless: Wi-Fi has a DHCP lease, several addresses, or the target's/attacker's address | wireless: `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0`; cable: `networksetup -setv4off <port>` |
 | `vm_running` | VM is off | `VBoxManage startvm CyberSwarm-Defender --type headless` |
 | `vm_virtual_nics_isolated` | NIC policy violated (NAT, wrong bridge, management network wrong) | VM off, then fix adapter 2 in VirtualBox; adapter 1 must stay on `cyberswarm-mgmt` |
 | `vm_admin_plane` | admin SSH to `192.168.56.101` failed | VM booted? `nc -z 192.168.56.101 22`; host-only network `cyberswarm-mgmt` enabled: `VBoxManage list hostonlynets` |

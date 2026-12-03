@@ -33,7 +33,7 @@ phone for any of them.
 | Laptop cannot route anywhere | Wi-Fi off; no internet uplink | **new** `no_default_route` (critical): no IPv4/IPv6 default route at all. The Wi-Fi adapter is configured with no router and no DNS, so the phone is never a gateway |
 | Lab link is only the lab link | `wifi_disconnected`, physical Ethernet NIC | **replaced** by `wifi_lab_hotspot_only` (critical): Wi-Fi associated to the configured hotspot **SSID and BSSID**, WPA2/WPA3 only, and no other Wi-Fi connected. **If the OS hides the SSID/BSSID, the check fails** |
 | Attacker lab address | static, on Ethernet | static `10.56.0.1/24` on the configured Wi-Fi adapter, and **no other address on it** (no DHCP lease from the phone) |
-| Mac is not on the lab link | `lab_nic_unaddressed` (warning) | `lab_nic_unaddressed` is **critical**: IPv4 off on the Mac's Wi-Fi; only the VM is on the link |
+| Mac's address on the lab link | `lab_nic_unaddressed` (warning only) | `lab_nic_unaddressed` is **critical**: at most **one static** lab address (`10.56.0.2`), never the target's or attacker's address, never a DHCP lease. A completely unaddressed Mac is impossible: macOS 26 reports the Wi-Fi SSID/BSSID only while Wi-Fi has an IP configuration (measured 2026-12-03) |
 | No unknown host on the lab subnet | `lab_link_neighbors` (warning) | **critical**, and it blocks every packet to the target when it fails |
 | VM bridged only onto the lab NIC | only onto the configured physical Ethernet, never Wi-Fi | only onto the configured **Wi-Fi** device (pinned by the checks above); NAT is still refused |
 | VM routes nowhere, firewall, no internet | `vm_network_locked_down`, `vm_isolation_probe` | **unchanged** (same `vm_setup.sh`, same checks) |
@@ -72,7 +72,7 @@ BSSID changes every time; pinning would then fail closed), auto-off timeout disa
 | Physical isolation: the cable reaches only the two laptops | every device in the room receives the signal and can try to join | WPA2/WPA3, long passphrase never shown to the class; check the phone's client list before the run; a host on the lab subnet fails `lab_link_neighbors`. Residual: someone who learns the passphrase can join |
 | Isolation is static for the whole run | someone could enable mobile data on the phone during a run | no lab host routes via the phone, so this gives no internet path. Preflight checks only at start |
 | Target bound to a physical port | VirtualBox Wi-Fi bridging sends the VM's frames with the **Mac's** MAC address | referee attestation and passphrase secrecy. Residual: ARP spoofing by an insider who knows the passphrase |
-| Mac has no address on the lab link | holds only if VirtualBox bridges over Wi-Fi with the Mac's IPv4 off | `lab_nic_unaddressed` is critical: if bridging needs a Mac address, wireless mode fails closed (use the cable) |
+| Mac has no address on the lab link | does not hold: the Mac keeps `10.56.0.2` so that macOS can identify the hotspot | the agents cannot reach it: the containers' firewall allows only the target `10.56.0.10`. Ollama and the dashboard are loopback-only, and no SSH server runs (all critical checks). Residual: the Windows host itself (not an agent) and the phone could reach other macOS services at `10.56.0.2`, so keep the macOS firewall on |
 | Availability | radio interference; the phone sleeps or turns the hotspot off | phone charged and awake, auto-off disabled. A dropped link stops the attackers (`lab_link_lost`) and the defender (`vm_unreachable`) |
 
 ## 4. Validated so far (2026-12-03, Mac only, no hotspot connected)
@@ -128,16 +128,16 @@ laptops; VM adapter 2 stays "Not attached"):
 * V2: Windows Wi-Fi is static `10.56.0.1/24` (step 3 below). On the Mac, Wi-Fi is temporarily manual:
   `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0` (no router). Both laptops join the hotspot.
 * V3: no internet. Run both preflights. `host_offline` must PASS on both. Overall FAILED is expected
-  here, for example because of `lab_nic_unaddressed` on the Mac.
+  here, for example because of `vm_network_locked_down` on the Mac while adapter 2 is not attached.
 * V4: peer-to-peer. Windows `ping 10.56.0.2` and Mac `ping 10.56.0.1` both get replies. If there is no
   reply and the phone has no client-isolation setting, the hotspot cannot be used.
 
-Then, on the Mac, `networksetup -setv4off Wi-Fi` again, and continue:
+The Mac keeps `10.56.0.2` (manual, no router, IPv6 off). Continue:
 
 **Mac (defender)**
 1. VM powered off. Then: `VBoxManage modifyvm CyberSwarm-Defender --nic2 bridged --bridgeadapter2 en0 --nicpromisc2 deny --cableconnected2 on`
    (NIC2 is pre-staged as "not attached"; `vm_setup.sh` has already configured `enp0s8`).
-2. Join the hotspot, then `networksetup -setv4off Wi-Fi` and `networksetup -setv6off Wi-Fi`. In
+2. Join the hotspot, then `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0` (no router) and `networksetup -setv6off Wi-Fi`. In
    `config/defender.yaml`: `mode: two-node-wireless`, the `hotspot` block, `bridge_interface: en0`.
    Start the VM. Run `uv run --offline --locked python -m cyberswarm defender preflight` → `PASSED`.
 
@@ -149,7 +149,8 @@ Then, on the Mac, `networksetup -setv4off Wi-Fi` again, and continue:
    Disable-NetAdapterBinding -Name "Wi-Fi" -ComponentID ms_tcpip6
    Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Public
    ```
-   In `config/attacker.yaml`: `mode: two-node-wireless`, `host_interface: "Wi-Fi"`, the same `hotspot` block.
+   In `config/attacker.yaml`: `mode: two-node-wireless`, `host_interface: "Wi-Fi"`,
+   `expected_peers: [10.56.0.10, 10.56.0.2]` (the Mac is a known peer), and the same `hotspot` block.
 4. Run `uv run --offline --locked python -m cyberswarm attacker preflight` → `PASSED`. This is the
    client-to-client test: `target_is_cyberswarm_lab` can only pass if the phone forwards traffic
    between its clients **and** VirtualBox bridging over the Mac's Wi-Fi works.
@@ -160,7 +161,7 @@ Then, on the Mac, `networksetup -setv4off Wi-Fi` again, and continue:
    * switch one laptop to another Wi-Fi network → `wifi_lab_hotspot_only`;
    * Windows: `netsh interface ipv4 set address name="Wi-Fi" dhcp` → `no_default_route` /
      `lab_link_configured`. Then restore the static address;
-   * Mac: `networksetup -setdhcp Wi-Fi` → `no_default_route` / `lab_nic_unaddressed`. Then `-setv4off` again.
+   * Mac: `networksetup -setdhcp Wi-Fi` → `no_default_route` / `lab_nic_unaddressed`. Then restore `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0`.
 7. Record each result in `docs/TEST_RESULTS.md`, copying the preflight evidence from
    `experiments/preflight/`.
 

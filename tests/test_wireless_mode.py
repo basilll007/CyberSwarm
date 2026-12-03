@@ -200,7 +200,11 @@ def test_wireless_defender_passes(tmp_path, no_ollama_http):
     (WifiProbes(interfaces=MAC_WIFI, assoc=parse_ipconfig_summary(IPCONFIG_REDACTED)), VM_ON_WIFI,
      "wifi_lab_hotspot_only"),                                                       # macOS 26 default
     (WifiProbes(interfaces=MAC_WIFI, routes=parse_netstat_defaults(NETSTAT_ONLINE)), VM_ON_WIFI, "no_default_route"),
-    (WifiProbes(interfaces=[{**MAC_WIFI[0], "ipv4": ["192.168.43.20"]}]), VM_ON_WIFI, "lab_nic_unaddressed"),
+    (WifiProbes(interfaces=[{**MAC_WIFI[0], "ipv4": ["192.168.43.20"]}]), VM_ON_WIFI, "lab_nic_unaddressed"),  # DHCP
+    (WifiProbes(interfaces=[{**MAC_WIFI[0], "ipv4": ["10.56.0.10"]}]), VM_ON_WIFI, "lab_nic_unaddressed"),     # target IP
+    (WifiProbes(interfaces=[{**MAC_WIFI[0], "ipv4": ["10.56.0.1"]}]), VM_ON_WIFI, "lab_nic_unaddressed"),      # attacker IP
+    (WifiProbes(interfaces=[{**MAC_WIFI[0], "ipv4": ["10.56.0.2", "192.168.43.20"]}]), VM_ON_WIFI,
+     "lab_nic_unaddressed"),                                                         # static + DHCP lease
     (WifiProbes(interfaces=[{**MAC_WIFI[0], "link": False}]), VM_ON_WIFI, "lab_nic_link"),
     (WifiProbes(interfaces=MAC_WIFI + [MAC_IFS[1]]),
      {**VM_ON_WIFI, "bridgeadapter2": "en5: USB 10/100/1000 LAN"}, "vm_virtual_nics_isolated"),
@@ -210,6 +214,19 @@ def test_wireless_defender_fails_closed(tmp_path, no_ollama_http, probes, info, 
     r = wireless_defender(tmp_path, probes, info)
     c = by_name(r)[failing]
     assert not r["passed"] and not c["passed"] and c["critical"], c
+
+
+def test_wireless_mac_may_keep_one_static_lab_address(tmp_path, no_ollama_http):
+    """macOS identifies the Wi-Fi network only while Wi-Fi has an IP configuration (measured, macOS 26.6)."""
+    r = wireless_defender(tmp_path, WifiProbes(interfaces=[{**MAC_WIFI[0], "ipv4": ["10.56.0.2"]}],
+                                               routes=parse_netstat_defaults(NETSTAT_LAB)))
+    assert r["passed"], [c for c in r["checks"] if not c["passed"]]
+    c = by_name(r)["lab_nic_unaddressed"]
+    assert c["critical"] and "10.56.0.2" in c["summary"]
+    # ...but never together with a gateway
+    r = wireless_defender(tmp_path, WifiProbes(interfaces=[{**MAC_WIFI[0], "ipv4": ["10.56.0.2"]}],
+                                               routes=[{"gateway": "10.56.0.254", "flags": "UGSc", "iface": "en0"}]))
+    assert not r["passed"] and not by_name(r)["no_default_route"]["passed"]
 
 
 def test_wired_mode_is_unchanged():

@@ -431,6 +431,19 @@ class DefenderPreflight(BasePreflight):
     def lab_nic_unaddressed(self):
         nic = next((i for i in self.interfaces() if i["name"] == self.vm.bridge_interface), None)
         ips = (nic or {}).get("ipv4", [])
+        if self.wireless:
+            # macOS only identifies the Wi-Fi network (SSID/BSSID, see wifi_lab_hotspot_only) while the Wi-Fi
+            # service has an IP configuration. Allowed: nothing, or exactly ONE static address inside the lab
+            # subnet that is neither the target nor the attacker laptop. A DHCP lease from the phone, any other
+            # subnet, or several addresses fail. No gateway/DNS is enforced by no_default_route and host_offline.
+            net = ipaddress.IPv4Network(self.cfg.lab_network.subnet)
+            reserved = {self.cfg.lab_network.target_ip, self.cfg.lab_network.attacker_host_ip}
+            bad = [ip for ip in ips if ipaddress.IPv4Address(ip) not in net or ip in reserved]
+            ok = len(ips) <= 1 and not bad
+            return ok, ((f"only the static lab address {ips[0]} on {self.vm.bridge_interface}" if ips else
+                         "this laptop has no address on the lab link (VM only)") if ok else
+                        f"{self.vm.bridge_interface} has {ips}: allowed is at most one static address in "
+                        f"{net} other than the target and the attacker laptop (no DHCP from the hotspot)"), ips
         return not ips, ("this laptop has no address on the lab link (VM only)" if not ips else
                          f"this laptop has {ips} on the lab link; recommended: IPv4 off on {self.vm.bridge_interface}"), ips
 

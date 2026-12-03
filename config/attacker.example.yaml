@@ -15,7 +15,8 @@ lab_network:
   referee_port: 9090            # round/flag referee on the VM; reachable by this orchestrator, firewalled from containers
   attacker_host_ip: 10.56.0.1   # this laptop's static address on the lab link
   host_interface: ""            # optional: Windows adapter name of the lab NIC, e.g. "Ethernet"; empty = find by subnet
-  expected_peers: [10.56.0.10]  # anything else seen on the lab link is reported as a warning (critical in wireless mode)
+  expected_peers: [10.56.0.10]  # anything else seen on the lab link is reported as a warning (critical in wireless mode;
+                                #   there use [10.56.0.10, 10.56.0.2]: the Mac keeps 10.56.0.2 on its Wi-Fi)
   # hotspot:                    # two-node-wireless only: the dedicated offline phone hotspot (both laptops identical)
   #   ssid: "<hotspot name>"
   #   bssid: "<hotspot MAC, e.g. 12:34:56:78:9a:bc>"   # phone: hotspot "MAC address type" = Device MAC
