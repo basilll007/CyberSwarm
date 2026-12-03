@@ -59,5 +59,7 @@ Dev runs land in `experiments/dev_runs/` and are never reported.
 | Windows (development machine) | `uv run python -m pytest -q` | see `docs/TEST_RESULTS.md` |
 | Intel macOS (defender MacBook, 2026-12-02) | `uv run python -m pytest -q` | 207 passed, 1 skipped (DPAPI, Windows-only) |
 | Intel macOS (defender MacBook, 2026-12-02) | `pytest -m defender_node -k local_llm` | 1 passed (`llama3.2:3b` decision) |
-| Intel macOS | rest of `-m defender_node` | pending (admin key and `vm_setup.sh` not yet applied) |
+| Intel macOS (2026-12-03) | `uv run python -m pytest -q` (after adding `two-node-wireless`) | 230 passed, 1 skipped |
+| Intel macOS (2026-12-03, VM hardened, NIC2 not attached) | `pytest -m defender_node -k "not local_llm"` | gate test passed; `test_vm_is_isolated_and_locked_down` failed only on "lab address 10.56.0.10 not configured" (expected: `enp0s8` has no link while NIC2 is not attached). Checked one by one, before and after a reboot: `vm_nics`, `vm_isolation` (no internet, no Ollama), `gate` pass; VM has no default route, forwarding 0, ufw incoming REJECT / outgoing DROP / routed DROP, only route 192.168.56.0/24 |
+| Intel macOS (2026-12-03) | synthetic defender run (`test_two_node_inprocess::test_defender_protects_the_flag`) | passed; run folder has agent trace, blackboard (jsonl/sqlite/json), round and VM logs, preflight, summary with stop reason `max_iterations` |
 | Both laptops (`two_node`) | — | pending the live checklist above |
