@@ -41,7 +41,7 @@ Before the class, every box must be ticked. Items already done are ticked; do no
 - [x] VM: adapter 2 pre-staged "Not attached"; `vm_setup.sh` applied (`--lab-if enp0s8`, password SSH off)
 - [x] `pytest -m defender_node`: gate and VM isolation pass; only the lab address waits for adapter 2 link
 - [x] snapshot `clean-v2`
-- [ ] `pytest -m local_llm` passes
+- [x] `pytest -m local_llm` passes (2026-12-03, 86.5 s)
 - [ ] Shortcuts shortcut "CyberSwarm Wi-Fi" created and tested (WIRELESS_PROPOSAL.md §4)
 - [ ] `config/defender.yaml`: `mode: two-node-wireless`, `hotspot` block, `bridge_interface: en0`
 
