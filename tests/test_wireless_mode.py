@@ -221,3 +221,70 @@ def test_wired_mode_is_unchanged():
     ok, _, _ = vm_nic_policy({**vm, "bridgeadapter2": "en5: USB LAN"}, "two-node-wireless", "en5", ["en0"],
                              "cyberswarm-mgmt", [])
     assert not ok                                                                   # wireless: only the Wi-Fi device
+
+
+# ------------------------------------------------------------------ macOS: Shortcuts fallback for hidden SSID/BSSID
+class _Proc:
+    def __init__(self, stdout="", returncode=0, stderr=""):
+        self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
+
+
+def _macos_probe(monkeypatch, shortcut):
+    """HostProbes.wifi_association on a simulated macOS 26: ipconfig redacts, `shortcuts run` answers `shortcut`."""
+    import subprocess
+    from cyberswarm import hostchecks
+    calls = []
+
+    def fake_run(argv, timeout=60, input=None, **kw):
+        calls.append(list(argv))
+        if argv[0] == "ipconfig":
+            return _Proc(IPCONFIG_REDACTED)
+        if argv[0] == "shortcuts":
+            if isinstance(shortcut, Exception):
+                raise shortcut
+            return shortcut
+        raise AssertionError(argv)
+    monkeypatch.setattr(hostchecks, "IS_WINDOWS", False)
+    monkeypatch.setattr(hostchecks, "IS_MACOS", True)
+    monkeypatch.setattr(hostchecks, "run", fake_run)
+    try:
+        return hostchecks.HostProbes().wifi_association("en0"), calls
+    except (hostchecks.ProbeFailed, subprocess.TimeoutExpired) as exc:
+        return exc, calls
+
+
+def test_macos_shortcut_reads_hidden_identity(monkeypatch):
+    info, calls = _macos_probe(monkeypatch, _Proc(f"SSID={SSID}\nBSSID=12:34:56:78:9A:BC\n"))
+    assert info == {"ssid": SSID, "bssid": BSSID, "security": "WPA2_PSK"}
+    assert calls[1][:3] == ["shortcuts", "run", "CyberSwarm Wi-Fi"]          # fixed name, read-only, no input
+
+
+def test_macos_shortcut_leading_zeros_are_normalised():
+    from cyberswarm.hostchecks import parse_shortcut_wifi
+    assert parse_shortcut_wifi("SSID=x\nBSSID=2:4:6:8:a:bc")["bssid"] == "02:04:06:08:0a:bc"
+
+
+@pytest.mark.parametrize("shortcut", [
+    _Proc("", returncode=1, stderr="Couldn't find shortcut"),                   # not created
+    _Proc(""),                                                                 # Location permission refused
+    _Proc("SSID=<redacted>\nBSSID=<redacted>"),
+    _Proc(f"SSID={SSID}\n"),                                                   # BSSID missing
+    _Proc("hello"),                                                            # wrong format
+])
+def test_macos_shortcut_problems_fail_closed(monkeypatch, tmp_path, no_ollama_http, shortcut):
+    result, _ = _macos_probe(monkeypatch, shortcut)
+
+    class Probes(WifiProbes):
+        def wifi_association(self, device):
+            if isinstance(result, Exception):
+                raise result
+            return result
+    r = wireless_defender(tmp_path, Probes(interfaces=MAC_WIFI, routes=parse_netstat_defaults(NETSTAT_LAB)))
+    c = by_name(r)["wifi_lab_hotspot_only"]
+    assert not r["passed"] and not c["passed"] and c["critical"], c
+
+
+def test_macos_shortcut_timeout_fails_closed(monkeypatch, tmp_path, no_ollama_http):
+    import subprocess
+    result, _ = _macos_probe(monkeypatch, subprocess.TimeoutExpired(["shortcuts"], 30))
+    assert isinstance(result, subprocess.TimeoutExpired)

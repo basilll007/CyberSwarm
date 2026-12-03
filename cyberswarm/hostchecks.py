@@ -195,6 +195,24 @@ def parse_ipconfig_summary(text: str) -> Dict[str, str]:
     return out
 
 
+# macOS 14.4+ hides SSID/BSSID from command-line tools. Apple's supported way to read them is the Shortcuts
+# "Get Network Details" action (it asks for Location permission once). The operator creates this shortcut once
+# (docs/WIRELESS_PROPOSAL.md, "Reading the network name"); it must output two lines: SSID=<name> and BSSID=<mac>.
+MACOS_WIFI_SHORTCUT = "CyberSwarm Wi-Fi"
+
+
+def parse_shortcut_wifi(text: str) -> Dict[str, str]:
+    """Output of the 'CyberSwarm Wi-Fi' shortcut -> {ssid, bssid}; missing or redacted values are ''."""
+    out = {"ssid": "", "bssid": ""}
+    for line in (text or "").splitlines():
+        key, sep, val = line.partition("=")
+        key, val = key.strip().lower(), val.strip()
+        if not sep or key not in out or REDACTED_RE.search(val):
+            continue
+        out[key] = _clean_bssid(val) if key == "bssid" else val
+    return out
+
+
 def parse_netsh_wlan(text: str) -> List[Dict[str, str]]:
     """Windows `netsh wlan show interfaces` (English) -> [{name, state, ssid, bssid, security}]."""
     rows: List[Dict[str, str]] = []
@@ -399,7 +417,13 @@ class HostProbes:
                 raise ProbeFailed(f"Wi-Fi interface '{device}' is {row['state'] or 'not connected'}")
             return {k: row[k] for k in ("ssid", "bssid", "security")}
         if IS_MACOS:
-            return parse_ipconfig_summary(checked(run(["ipconfig", "getsummary", device]), "ipconfig").stdout)
+            info = parse_ipconfig_summary(checked(run(["ipconfig", "getsummary", device]), "ipconfig").stdout)
+            if not (info["ssid"] and info["bssid"]):  # hidden by macOS: ask the operator's Shortcuts shortcut
+                proc = run(["shortcuts", "run", MACOS_WIFI_SHORTCUT, "--output-path", "-",
+                            "--output-type", "public.plain-text"], timeout=30)
+                checked(proc, f"shortcut '{MACOS_WIFI_SHORTCUT}' (create it as described in docs/WIRELESS_PROPOSAL.md)")
+                info.update(parse_shortcut_wifi(proc.stdout))
+            return info
         raise ProbeFailed("Wi-Fi association is only read on Windows and macOS")
 
     def neighbors(self) -> List[Dict[str, str]]:

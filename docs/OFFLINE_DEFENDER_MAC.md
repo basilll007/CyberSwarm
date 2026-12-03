@@ -74,7 +74,7 @@ Each run writes `experiments/runs/run-<time>-defender…/` (dev runs: `experimen
 |---|---|---|
 | `host_offline` | the Mac reached the internet | disconnect every uplink; wireless mode: Wi-Fi joined only to the lab hotspot with IPv4/IPv6 off |
 | `wifi_disconnected` (cable mode) | Wi-Fi is connected | turn Wi-Fi off |
-| `wifi_lab_hotspot_only` (wireless) | not on the pinned hotspot, or the SSID/BSSID cannot be read (macOS 26 hides them) | join the lab hotspot; check `hotspot.ssid`/`bssid`. If they cannot be read, the check fails by design: see WIRELESS_PROPOSAL.md §4 |
+| `wifi_lab_hotspot_only` (wireless) | not on the pinned hotspot, or the SSID/BSSID cannot be read (macOS 26 hides them) | join the lab hotspot; check `hotspot.ssid`/`bssid`; test the shortcut: `shortcuts run "CyberSwarm Wi-Fi" --output-path - --output-type public.plain-text` must print `SSID=`/`BSSID=` (WIRELESS_PROPOSAL.md §4) |
 | `no_default_route` (wireless) | the Mac has a gateway | `networksetup -setv4off Wi-Fi` and `networksetup -setv6off Wi-Fi` |
 | `vpn_tunnels_down` | a VPN/overlay is up | quit the VPN client |
 | `host_ssh_server_off` | Remote Login is on | System Settings → General → Sharing → Remote Login off |

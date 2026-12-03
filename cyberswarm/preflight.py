@@ -168,8 +168,8 @@ class BasePreflight:
         if others:
             problems.append(f"other Wi-Fi interfaces connected: {others}")
         if not assoc.get("ssid") or not assoc.get("bssid"):
-            problems.append(f"the SSID/BSSID of {dev} cannot be read (macOS: see docs/WIRELESS_PROPOSAL.md, "
-                            "'Reading the network name'); refusing to assume it is the lab hotspot")
+            problems.append(f"the SSID/BSSID of {dev} cannot be read (macOS: the 'CyberSwarm Wi-Fi' shortcut, see "
+                            "docs/WIRELESS_PROPOSAL.md 'Reading the network name'); refusing to assume it is the lab hotspot")
         else:
             if assoc["ssid"] != want.ssid:
                 problems.append(f"{dev} is on a DIFFERENT Wi-Fi network (not the configured lab hotspot)")

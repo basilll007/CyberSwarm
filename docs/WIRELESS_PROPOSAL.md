@@ -64,7 +64,7 @@ BSSID changes every time; pinning would then fail closed), auto-off timeout disa
 
 ## 4. Validated so far (2026-12-03, Mac only, no hotspot connected)
 
-* `tests/test_wireless_mode.py`: 23 tests, all passing. They cover the parsers on recorded-format output
+* `tests/test_wireless_mode.py`: 31 tests, all passing, including the macOS Shortcuts fallback (works; missing, refused, redacted, incomplete, timeout → fail). They cover the parsers on recorded-format output
   (macOS `ipconfig getsummary` including the `<redacted>` form, `netstat -rn`, Windows `netsh wlan`),
   config validation, and both preflights passing or failing closed. Failure cases: wrong SSID, evil twin
   (wrong BSSID), open network, hidden SSID, netsh refused, second Wi-Fi radio, phone as gateway, internet
@@ -79,14 +79,26 @@ BSSID changes every time; pinning would then fail closed), auto-off timeout disa
     **`<redacted>`**, so the check fails closed.
 * Not measured yet: anything involving the hotspot or the Windows laptop.
 
-### Reading the network name on macOS 26 (blocking for the Mac side)
+### Reading the network name on macOS 26 (one-time setup on the Mac)
 
-macOS 14.4 and later hide SSID and BSSID from command-line tools. To be tested by the operator once
-(it changes a system setting, so it needs approval and sudo): `sudo ipconfig setverbose 1`, then
-`ipconfig getsummary en0`. This is reported to make the values visible. Undo with
-`sudo ipconfig setverbose 0`. If SSID and BSSID stay hidden on macOS 26, the Mac cannot prove which
-network it is on. The wireless mode then stays unusable on the Mac, and the cable is the way to run
-the demo.
+macOS 14.4 and later hide SSID and BSSID from command-line tools: `ipconfig getsummary` prints
+`<redacted>`, and CoreWLAN returns nothing without Location permission. Apple's supported way to read
+them is the Shortcuts action **Get Network Details**. The defender preflight uses `ipconfig` when it can.
+When the values are hidden, it runs one fixed, read-only shortcut:
+`shortcuts run "CyberSwarm Wi-Fi" --output-path - --output-type public.plain-text`. The check still
+**fails closed** if the shortcut is missing, is refused Location access, times out, or prints anything
+other than a readable `SSID=` and `BSSID=`. The security mode (WPA2/WPA3) is still read from `ipconfig`.
+
+Create the shortcut once, in the Shortcuts app:
+
+1. File → New Shortcut, and name it exactly **CyberSwarm Wi-Fi**.
+2. Add **Get Network Details**, set it to **Wi-Fi** and the detail **Network Name**.
+3. Add a second **Get Network Details**, set to **Wi-Fi** and **BSSID**.
+4. Add **Text** with exactly two lines. Insert the two results as variables:
+   `SSID=`*Network Name* and `BSSID=`*BSSID*.
+5. Add **Stop and Output** with the Text.
+6. In Terminal, run `shortcuts run "CyberSwarm Wi-Fi" --output-path - --output-type public.plain-text`.
+   Allow Location access when macOS asks. It must print `SSID=…` and `BSSID=…` with real values.
 
 On Windows 11 24H2 and later, `netsh wlan show interfaces` needs *Location services* (and "Let desktop
 apps access your location") to be on. Otherwise the check also fails closed.
