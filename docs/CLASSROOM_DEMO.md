@@ -11,44 +11,61 @@ agents. Total time is about 30 minutes: 10 minutes of setup and a run of up to a
 
 ## Quick start cards
 
-**Mac (defender):** Wi-Fi off → cable plugged in (Ethernet adapter) → VM running →
+**Lab link:** the dedicated Android hotspot (`mode: two-node-wireless`), with the Ethernet cable as the
+fallback (`mode: two-node`). The hotspot mode is **not approved for agent runs** until
+[WIRELESS_PROPOSAL.md](WIRELESS_PROPOSAL.md) §5 has passed on both laptops and the owner has adopted §6.
+Until then, its preflight is used for validation only. Startup details: [STARTUP.md](STARTUP.md); Mac
+offline commands: [OFFLINE_DEFENDER_MAC.md](OFFLINE_DEFENDER_MAC.md).
+
+**Mac (defender):** Wi-Fi joined only to the hotspot, IPv4/IPv6 off (fallback: Wi-Fi off, cable) → VM running →
 `uv run --offline --locked python -m cyberswarm defender preflight` shows `PASSED` → `scripts/defender_demo.sh`.
 
-**Windows (attackers):** Wi-Fi off → cable plugged in → Docker Desktop running →
+**Windows (attackers):** Wi-Fi joined only to the hotspot, static `10.56.0.1/24`, no gateway or DNS
+(fallback: Wi-Fi off, cable) → Docker Desktop running →
 `uv run --offline --locked python -m cyberswarm attacker preflight` shows `PASSED` → `.\scripts\attacker_demo.ps1`
 (within 10 minutes of the defender start).
 
-The supported lab link is the Ethernet cable. A dedicated offline phone hotspot (`two-node-wireless`
-mode) is implemented but **not yet validated on both laptops and not approved for agent runs**. Use it
-only after [WIRELESS_PROPOSAL.md](WIRELESS_PROPOSAL.md) §5 has passed and §6 has been adopted.
-In wireless mode, the cards change like this: "Wi-Fi off → cable" becomes "Wi-Fi on the lab hotspot only,
-configured with no gateway or DNS (Mac: IPv4/IPv6 off; Windows: static 10.56.0.1)". The preflights
-then check the pinned hotspot instead of the cable.
+## Readiness checklist (reference deployment, status 2026-12-03)
 
-## The day before (online)
+Before the class, every box must be ticked. Items already done are ticked; do not repeat them.
 
-- [ ] Both laptops: `uv sync --locked` done; `uv run --offline --locked python -m cyberswarm version` works.
-- [ ] Both laptops: `ollama list` shows `llama3.2:3b`.
-- [ ] Attacker: image built (`attacker lab-up` once, online).
-- [ ] Defender: VM installed (§5–6), static management address `192.168.56.101` without a gateway,
-      admin key installed and `defender deploy` done (§7).
-- [ ] Defender: VM adapter 2 present (pre-staged "Not attached"), `vm_setup.sh` applied with
-      `--lab-if enp0s8` (§8); snapshot `clean-v2` taken.
-- [ ] Defender, **cable**: Ethernet adapter plugged in, its device name (`networksetup
-      -listallhardwareports`, never `en5` = T2 internal link) in `bridge_interface`, VM adapter 2
-      bridged to it (Promiscuous Mode Deny).
-- [ ] Defender, **hotspot** (only if approved): WIRELESS_PROPOSAL.md §5 passed, adapter 2 bridged to `en0`.
-- [ ] Mac: `uv run python -m pytest -m defender_node -q` passes; Windows: `-m attacker_node` passes.
-- [ ] Full rehearsal, offline, with the cable, both preflights `PASSED`, one complete `--dev` run.
-- [ ] Pack the Ethernet cable, the USB-C/Thunderbolt Ethernet adapter, both chargers and display adapters
-      (pack the cable even when planning to use the hotspot: it is the fallback).
+**Attacker laptop (Windows)**
+- [x] repository, `uv sync --locked`, `config/attacker.yaml`, DPAPI keys, container image built
+- [x] Ollama restricted to 127.0.0.1; live attacker tests pass (`-m attacker_node`, 5/5)
+- [ ] pull branch `macos-defender-fixes`; `config/attacker.yaml`: `mode: two-node-wireless`,
+      `host_interface: "Wi-Fi"`, `hotspot` block (WIRELESS_PROPOSAL.md §5)
+
+**Defender laptop (MacBook)**
+- [x] repository + `uv sync --locked` + `config/defender.yaml` (SETUP_MACOS.md §7)
+- [x] `defender keys`, one-time admin-key install (management `192.168.56.101`), `defender deploy`
+- [x] VM: adapter 2 pre-staged "Not attached"; `vm_setup.sh` applied (`--lab-if enp0s8`, password SSH off)
+- [x] `pytest -m defender_node`: gate and VM isolation pass; only the lab address waits for adapter 2 link
+- [x] snapshot `clean-v2`
+- [ ] `pytest -m local_llm` passes
+- [ ] Shortcuts shortcut "CyberSwarm Wi-Fi" created and tested (WIRELESS_PROPOSAL.md §4)
+- [ ] `config/defender.yaml`: `mode: two-node-wireless`, `hotspot` block, `bridge_interface: en0`
+
+**Hotspot (classroom link)**
+- [x] hotspot checks implemented and tested with fixtures (`two-node-wireless`, WIRELESS_PROPOSAL.md §2)
+- [ ] validation (WIRELESS_PROPOSAL.md §5) passed; only then is VM adapter 2 bridged to `en0`
+- [ ] owner adopts the SAFETY_POLICY amendment (WIRELESS_PROPOSAL.md §6)
+
+**Both laptops together (first time)**
+- [ ] both on the hotspot with static lab addresses, no VPN (fallback: cable, Wi-Fi off)
+- [ ] `pytest -m two_node` passes on both laptops
+- [ ] one complete rehearsal: `defender_demo.sh --dev`, then `attacker_demo.ps1 -Dev`
+
+**Pack**
+- [ ] the phone (charged, hotspot configured), both chargers, both display adapters
+- [ ] fallback: Ethernet cable + USB-C Ethernet adapter, if available
 
 ## In the room (about 10 minutes)
 
-1. Power on both laptops and connect the **cable** between their lab Ethernet ports. **Do not** join
-   the room's Wi-Fi.
-2. On both laptops, turn **Wi-Fi off** (macOS: Control Center → Wi-Fi; Windows: Quick settings).
-   Quit all VPN and overlay clients.
+1. **Phone:** hotspot on, mobile data off, Wi-Fi sharing off, auto-off disabled, WPA3/WPA2 with the
+   private passphrase. (Fallback: connect the Ethernet cable instead.)
+2. **Laptops:** join only the hotspot, configured as in WIRELESS_PROPOSAL.md §5 (Windows static `10.56.0.1/24`; Mac Wi-Fi IPv4/IPv6 off).
+   Quit all VPN and overlay clients. **Never** join the room's Wi-Fi. Check that the phone's client
+   list shows only the two laptops.
 3. Attacker laptop: start Docker Desktop and wait until it is running.
 4. Defender laptop: start the VM, either in VirtualBox or by passing `--start-vm` in step 6.
 5. Run the preflights; both must end with `overall: PASSED`:

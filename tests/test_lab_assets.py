@@ -73,6 +73,13 @@ def test_labctl_argument_validation(labctl_mod):
     assert {"address": "192.168.56.101", "port": 22} in rows
 
 
+def test_vm_setup_refuses_to_cut_its_own_ssh_session():
+    text = (LAB / "defender" / "vm_setup.sh").read_text()
+    guard = text.index('if [ "$VIA_SSH" = 1 ] && [ "$DRY" = 0 ]')
+    assert "who -m" in text and "SSH_CONNECTION" in text
+    assert guard < text.index("run netplan apply") and "Nothing was changed" in text[guard:guard + 600]
+
+
 def test_vm_setup_script_is_conservative():
     text = (LAB / "defender" / "vm_setup.sh").read_text()
     for needle in ("ufw default reject incoming", "ufw default deny outgoing", "ufw default deny routed",

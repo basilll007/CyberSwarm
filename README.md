@@ -80,8 +80,12 @@ Full policy: [docs/SAFETY_POLICY.md](docs/SAFETY_POLICY.md)
 | Check | `... attacker preflight` | `... defender preflight` |
 | Run | `.\scripts\attacker_demo.ps1` | `scripts/defender_demo.sh` (start this one first) |
 
-`...` means `uv run python -m cyberswarm`. Classroom runbook:
-[docs/CLASSROOM_DEMO.md](docs/CLASSROOM_DEMO.md).
+`...` means `uv run python -m cyberswarm`. Everyday start: [docs/STARTUP.md](docs/STARTUP.md).
+Classroom runbook: [docs/CLASSROOM_DEMO.md](docs/CLASSROOM_DEMO.md). The classroom lab link is a
+dedicated Android hotspot, with Ethernet as the fallback. Its decision record, the guarantees a hotspot
+weakens, and its validation are in [docs/WIRELESS_PROPOSAL.md](docs/WIRELESS_PROPOSAL.md). The
+hotspot runs in `mode: two-node-wireless`, whose preflight pins the hotspot and fails closed. It is not
+approved for agent runs until the two-laptop validation has passed.
 
 Both nodes also run on a single computer (`mode: single-host`, the v1 layout) for development.
 

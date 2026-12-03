@@ -40,9 +40,10 @@ constraint-dependencies = ["bcrypt==5.0.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not attacker_node and not defender_node and not two_node' -p no:cacheprovider"
+addopts = "-m 'not attacker_node and not defender_node and not two_node and not local_llm' -p no:cacheprovider"
 markers = [
     "attacker_node: needs the Windows attacker laptop (Docker Desktop containers + local Ollama)",
     "defender_node: needs the macOS defender laptop (VirtualBox VM + local Ollama)",
     "two_node: needs BOTH laptops joined by the dedicated lab cable, with a round open",
+    "local_llm: needs only the local Ollama with llama3.2:3b (defender stack, in-process lab, no VM)",
 ]

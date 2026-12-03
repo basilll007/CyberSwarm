@@ -1,4 +1,7 @@
-# Proposal: `two-node-wireless` mode (dedicated offline Android hotspot)
+# Android hotspot as the lab link: `two-node-wireless` mode
+
+**Decision (2026-12-03):** the classroom demonstration uses a dedicated Android hotspot. The Ethernet
+design (`mode: two-node`) stays in the code and documentation as the fallback.
 
 **Status (2026-12-03): implemented as a separate, opt-in mode and validated with synthetic fixtures
 and read-only probes on the Mac. It is not validated on the two laptops yet and not approved for
@@ -62,6 +65,16 @@ USB/Bluetooth tethering **off**, airplane mode **on** if the phone still allows 
 Hotspot: WPA2/WPA3, new long password, 5 GHz if offered, "MAC address type" = **Device MAC** (or the
 BSSID changes every time; pinning would then fail closed), auto-off timeout disabled, max. connections 2.
 
+### Residual risks a hotspot cannot remove (compared with the cable)
+
+| Ethernet property | Over the hotspot | Mitigation (residual) |
+|---|---|---|
+| Physical isolation: the cable reaches only the two laptops | every device in the room receives the signal and can try to join | WPA2/WPA3, long passphrase never shown to the class; check the phone's client list before the run; a host on the lab subnet fails `lab_link_neighbors`. Residual: someone who learns the passphrase can join |
+| Isolation is static for the whole run | someone could enable mobile data on the phone during a run | no lab host routes via the phone, so this gives no internet path. Preflight checks only at start |
+| Target bound to a physical port | VirtualBox Wi-Fi bridging sends the VM's frames with the **Mac's** MAC address | referee attestation and passphrase secrecy. Residual: ARP spoofing by an insider who knows the passphrase |
+| Mac has no address on the lab link | holds only if VirtualBox bridges over Wi-Fi with the Mac's IPv4 off | `lab_nic_unaddressed` is critical: if bridging needs a Mac address, wireless mode fails closed (use the cable) |
+| Availability | radio interference; the phone sleeps or turns the hotspot off | phone charged and awake, auto-off disabled. A dropped link stops the attackers (`lab_link_lost`) and the defender (`vm_unreachable`) |
+
 ## 4. Validated so far (2026-12-03, Mac only, no hotspot connected)
 
 * `tests/test_wireless_mode.py`: 31 tests, all passing, including the macOS Shortcuts fallback (works; missing, refused, redacted, incomplete, timeout → fail). They cover the parsers on recorded-format output
@@ -107,6 +120,19 @@ apps access your location") to be on. Otherwise the check also fails closed.
 
 Every step only reads state or uses the existing preflight probes. No agent is started until **all**
 of steps 1–6 pass, and §6 has been adopted.
+
+**Pre-validation, before the VM touches the wireless network** (only ICMP pings between your own
+laptops; VM adapter 2 stays "Not attached"):
+
+* V1: the phone is set as in §3, and its client list shows exactly the two laptops once they join.
+* V2: Windows Wi-Fi is static `10.56.0.1/24` (step 3 below). On the Mac, Wi-Fi is temporarily manual:
+  `networksetup -setmanual Wi-Fi 10.56.0.2 255.255.255.0` (no router). Both laptops join the hotspot.
+* V3: no internet. Run both preflights. `host_offline` must PASS on both. Overall FAILED is expected
+  here, for example because of `lab_nic_unaddressed` on the Mac.
+* V4: peer-to-peer. Windows `ping 10.56.0.2` and Mac `ping 10.56.0.1` both get replies. If there is no
+  reply and the phone has no client-isolation setting, the hotspot cannot be used.
+
+Then, on the Mac, `networksetup -setv4off Wi-Fi` again, and continue:
 
 **Mac (defender)**
 1. VM powered off. Then: `VBoxManage modifyvm CyberSwarm-Defender --nic2 bridged --bridgeadapter2 en0 --nicpromisc2 deny --cableconnected2 on`
