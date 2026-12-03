@@ -56,5 +56,7 @@ Dev runs land in `experiments/dev_runs/` and are never reported.
 | Where | Command | Result |
 |---|---|---|
 | Windows (development machine) | `uv run python -m pytest -q` | see `docs/TEST_RESULTS.md` |
-| Intel macOS | — | pending the live checklist above |
+| Intel macOS (defender MacBook, 2026-12-02) | `uv run python -m pytest -q` | 207 passed, 1 skipped (DPAPI, Windows-only) |
+| Intel macOS (defender MacBook, 2026-12-02) | `pytest -m defender_node -k local_llm` | 1 passed (`llama3.2:3b` decision) |
+| Intel macOS | rest of `-m defender_node` | pending (admin key and `vm_setup.sh` not yet applied) |
 | Both laptops (`two_node`) | — | pending the live checklist above |

@@ -9,12 +9,28 @@ agents. Total time is about 30 minutes: 10 minutes of setup and a run of up to a
 | Presenter A | **Defender** (macOS + VM) | defender dashboard: defender blackboard, live VM events |
 | Presenter B | **Attacker** (Windows + Docker) | attacker dashboard: team timeline, shared blackboard, referee |
 
+## Quick start cards
+
+**Mac (defender):** Wi-Fi off → cable plugged in (Ethernet adapter) → VM running →
+`uv run --offline --locked python -m cyberswarm defender preflight` shows `PASSED` → `scripts/defender_demo.sh`.
+
+**Windows (attackers):** Wi-Fi off → cable plugged in → Docker Desktop running →
+`uv run --offline --locked python -m cyberswarm attacker preflight` shows `PASSED` → `.\scripts\attacker_demo.ps1`
+(within 10 minutes of the defender start).
+
+The lab link is the Ethernet cable. A phone hotspot is **not** a supported lab link; see
+[WIRELESS_PROPOSAL.md](WIRELESS_PROPOSAL.md).
+
 ## The day before (online)
 
 - [ ] Both laptops: `uv sync --locked` done; `uv run --offline --locked python -m cyberswarm version` works.
 - [ ] Both laptops: `ollama list` shows `llama3.2:3b`.
 - [ ] Attacker: image built (`attacker lab-up` once, online).
-- [ ] Defender: VM installed and hardened (SETUP_MACOS.md §5–8); optional snapshot taken.
+- [ ] Defender: VM installed (§5–6), static management address `192.168.56.101` without a gateway,
+      admin key installed and `defender deploy` done (§7).
+- [ ] Defender: Ethernet adapter attached, VM adapter 2 bridged to it (Promiscuous Mode Deny), its
+      device name in `bridge_interface`, `vm_setup.sh` applied (§8); optional snapshot taken.
+- [ ] Mac: `uv run python -m pytest -m defender_node -q` passes; Windows: `-m attacker_node` passes.
 - [ ] Full rehearsal, offline, with the cable, both preflights `PASSED`, one complete `--dev` run.
 - [ ] Pack the Ethernet cable, the USB-C/Thunderbolt Ethernet adapter, both chargers and display adapters.
 
