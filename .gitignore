@@ -1,6 +1,8 @@
 # ---- machine-local state: never publish -------------------------------------------
 config/attacker.yaml
 config/defender.yaml
+config/*.yaml
+!config/*.example.yaml
 .publication-denylist
 experiments/
 # keys, pinned host keys and compose env live outside the repo (per-user state dir);

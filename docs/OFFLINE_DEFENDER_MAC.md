@@ -10,6 +10,34 @@ cd ~/CyberSwarm/CyberSwarm
 `uv run --offline --locked` uses only the local environment and never downloads anything. If a
 package were missing, it fails with an error instead of fetching it.
 
+## 0. Switch the Mac to the hotspot (after disconnecting from the internet)
+
+Prepared in advance: `config/defender.wireless.yaml` (git-ignored) is the defender config with
+`mode: two-node-wireless` and `bridge_interface: en0`. Its `hotspot` values are placeholders, so it is
+refused until you fill them in. VM adapter 2 stays "Not attached" until the two-laptop validation
+(WIRELESS_PROPOSAL.md §5, step V5).
+
+1. Phone: mobile data off, Wi-Fi off, tethering off, hotspot on (WPA2/WPA3, MAC type "Device MAC").
+2. Mac: Control Center → Wi-Fi → join **only** the lab hotspot.
+3. Read its identity: `shortcuts run "CyberSwarm Wi-Fi" --output-path - ; echo`.
+   Check that `SSID=` is your hotspot's name.
+4. `open -e config/defender.wireless.yaml` and replace both `FILL-IN` values with the `SSID` and
+   `BSSID` from step 3. Save.
+5. Make it the active config, and keep the wired one:
+   `cp config/defender.yaml config/defender.wired.yaml && cp config/defender.wireless.yaml config/defender.yaml`
+6. No address on the radio link: `networksetup -setv4off Wi-Fi && networksetup -setv6off Wi-Fi`.
+7. `uv run --offline --locked python -m cyberswarm defender preflight`. Before the two-laptop test, one
+   failure is expected: `vm_network_locked_down` ("lab address 10.56.0.10 not configured"), because
+   adapter 2 is not attached. Every other check must PASS, in particular `host_offline`,
+   `wifi_lab_hotspot_only`, `no_default_route`, `lab_nic_link` and `lab_nic_unaddressed`. **Do not
+   start any run.**
+
+Back to normal afterwards: `cp config/defender.wired.yaml config/defender.yaml`,
+`networksetup -setdhcp Wi-Fi`, `networksetup -setv6automatic Wi-Fi`, then rejoin your usual network.
+
+Note: the shortcut's output has no trailing newline. zsh may hide such a last line behind the
+prompt, hence the `; echo`.
+
 ## 1. Readiness (any time, safe: reads only)
 
 | What | Command | Expected |
