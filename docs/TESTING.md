@@ -5,6 +5,7 @@ uv run python -m pytest -q                 # default: unit + in-process two-lapt
 uv run python -m pytest -m attacker_node   # live: Windows attacker laptop
 uv run python -m pytest -m defender_node   # live: macOS defender laptop
 uv run python -m pytest -m two_node        # live: BOTH laptops on the lab cable
+uv run python -m pytest -m local_llm -s    # real local LLM + defender stack, no VM needed
 uv run python scripts/audit_publication.py # publication audit (also in CI)
 ```
 
@@ -29,6 +30,7 @@ Apple silicon) and Ubuntu.
 | `test_dashboard.py` | attacker and defender dashboards render completed and live runs | any OS |
 | `test_review_fixes.py` | findings of the independent security review: round closed as `aborted` on any failure after reset, no action after a stop, vault refuses after the round, no double/late capture, CLI overrides re-validated, single-host needs a host-only adapter, ufw default policies verified, failed host queries fail, `vm_setup.sh` checks before changing, SSH requests never re-sent | any OS |
 | `test_publication_audit.py` | the audit finds planted keys/tokens/flags/logs/personal terms; the repository has no blocking finding | any OS |
+| `test_local_llm.py` `-m local_llm` | **real local LLM** drives the real defender orchestrator: schema-valid decisions logged, blackboard written, dashboard renders (in-process lab service on loopback, no VM, no attackers) | either laptop with Ollama |
 | `test_live_nodes.py` `-m attacker_node` | local Ollama decides; container gates over SSH refuse a shell; container firewall present; Ollama loopback-only | **Windows attacker laptop** |
 | `test_live_nodes.py` `-m defender_node` | local Ollama decides; VM gate refuses a shell; VM running, NICs isolated, locked down, cannot reach the internet or Ollama | **macOS defender laptop** |
 | `test_live_nodes.py` `-m two_node` | full attacker and defender preflights pass; referee reachable from the orchestrator but not from containers | **both laptops + cable** |

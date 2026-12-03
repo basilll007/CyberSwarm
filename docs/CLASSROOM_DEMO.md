@@ -9,21 +9,42 @@ agents. Total time is about 30 minutes: 10 minutes of setup and a run of up to a
 | Presenter A | **Defender** (macOS + VM) | defender dashboard: defender blackboard, live VM events |
 | Presenter B | **Attacker** (Windows + Docker) | attacker dashboard: team timeline, shared blackboard, referee |
 
-## The day before (online)
+## Readiness checklist (reference deployment, status 2026-12-03)
 
-- [ ] Both laptops: `uv sync --locked` done; `uv run --offline --locked python -m cyberswarm version` works.
-- [ ] Both laptops: `ollama list` shows `llama3.2:3b`.
-- [ ] Attacker: image built (`attacker lab-up` once, online).
-- [ ] Defender: VM installed and hardened (SETUP_MACOS.md §5–8); optional snapshot taken.
-- [ ] Full rehearsal, offline, with the cable, both preflights `PASSED`, one complete `--dev` run.
-- [ ] Pack the Ethernet cable, the USB-C/Thunderbolt Ethernet adapter, both chargers and display adapters.
+Before the class, every box must be ticked. Items already done are ticked; do not repeat them.
+
+**Attacker laptop (Windows)**
+- [x] repository, `uv sync --locked`, `config/attacker.yaml`, DPAPI keys, container image built
+- [x] Ollama restricted to 127.0.0.1; live attacker tests pass (`-m attacker_node`, 5/5)
+
+**Defender laptop (MacBook)**
+- [ ] repository + `uv sync --locked` + `config/defender.yaml` (SETUP_MACOS.md §7)
+- [ ] `defender keys`, one-time admin-key install, `defender deploy`
+- [ ] VM: second adapter bridged to the lab NIC; `vm_setup.sh` run in the VM console (§8)
+- [ ] `pytest -m local_llm` and `pytest -m defender_node` pass (§9)
+- [ ] optional snapshot `clean-v2`
+
+**Hotspot (classroom link)**
+- [ ] hotspot checks (WIRELESS_PROPOSAL.md §6) approved and implemented. Until then the preflight
+      refuses Wi-Fi.
+- [ ] validation V1–V5 (WIRELESS_PROPOSAL.md §5) passed; only then is VM adapter 2 bridged to `en0`
+
+**Both laptops together (first time)**
+- [ ] both on the hotspot with static lab addresses, no VPN (fallback: cable, Wi-Fi off)
+- [ ] `pytest -m two_node` passes on both laptops
+- [ ] one complete rehearsal: `defender_demo.sh --dev`, then `attacker_demo.ps1 -Dev`
+
+**Pack**
+- [ ] the phone (charged, hotspot configured), both chargers, both display adapters
+- [ ] fallback: Ethernet cable + USB-C Ethernet adapter, if available
 
 ## In the room (about 10 minutes)
 
-1. Power on both laptops and connect the **cable** between their lab Ethernet ports. **Do not** join
-   the room's Wi-Fi.
-2. On both laptops, turn **Wi-Fi off** (macOS: Control Center → Wi-Fi; Windows: Quick settings).
-   Quit all VPN and overlay clients.
+1. **Phone:** hotspot on, mobile data off, Wi-Fi sharing off, auto-off disabled, WPA3/WPA2 with the
+   private passphrase. (Fallback: connect the Ethernet cable instead.)
+2. **Laptops:** join only the hotspot, with the static lab addresses (WIRELESS_PROPOSAL.md §1).
+   Quit all VPN and overlay clients. **Never** join the room's Wi-Fi. Check that the phone's client
+   list shows only the two laptops.
 3. Attacker laptop: start Docker Desktop and wait until it is running.
 4. Defender laptop: start the VM, either in VirtualBox or by passing `--start-vm` in step 6.
 5. Run the preflights; both must end with `overall: PASSED`:

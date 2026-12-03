@@ -42,9 +42,18 @@ Verify:
 netstat -an -p tcp | grep LISTEN | grep -E '\.11434|\.22 '   # expect only 127.0.0.1.11434
 ```
 
-## 3. The dedicated lab NIC
+## 3. The lab link
 
-Plug in the Ethernet adapter, then find its device name:
+**Classroom link: the Android hotspot** (WIRELESS_PROPOSAL.md). Until the hotspot checks in
+WIRELESS_PROPOSAL.md §6 exist, the preflight deliberately refuses Wi-Fi, and the VM's adapter 2 stays
+*not attached*. For now:
+
+* find the Wi-Fi device: `networksetup -listallhardwareports` (usually `Wi-Fi` → `en0`);
+* put that device name into `defender.vm.bridge_interface`;
+* follow the validation in WIRELESS_PROPOSAL.md §5. Do **not** bridge the VM onto Wi-Fi before it
+  passes.
+
+**Fallback: a dedicated Ethernet adapter.** Plug in the adapter, then find its device name:
 
 ```bash
 networksetup -listallhardwareports        # e.g.  Hardware Port: USB 10/100/1000 LAN  /  Device: en5
@@ -73,6 +82,29 @@ The Mac then gets an address on that network (usually `192.168.56.1`). Check it,
 ```bash
 ifconfig | grep -B4 'inet 192.168.56.'
 ```
+
+### Already have the VM?
+
+If Ubuntu Server is installed and you can reach it over SSH on the host-only network, skip sections
+5–6 and do only the following:
+
+* **Second adapter, disconnected.** With the VM **powered off**, add the lab adapter as *not attached*,
+  with its virtual cable unplugged. The VM then has `enp0s8` for `vm_setup.sh`, but no path to any
+  network:
+  `VBoxManage modifyvm CyberSwarm-Defender --nic2 null --cableconnected2 off`.
+  Make sure no adapter is NAT: `VBoxManage showvminfo CyberSwarm-Defender --machinereadable | grep -E '^(nic|cableconnected)'`.
+  Attach it to the lab link only after WIRELESS_PROPOSAL.md §5 passes (Ethernet fallback: bridge it to
+  the USB adapter).
+* **Management address.** Keeping the address the VM has now is simplest. Put it in `mgmt_ip` and
+  `vm_setup.sh` makes it static. To confirm it is stable, reboot the VM once afterwards
+  (`VBoxManage controlvm CyberSwarm-Defender acpipowerbutton`, start it again) and check that
+  `ssh <user>@<mgmt_ip>` still works. Do not attach other VMs to the same host-only network: its DHCP
+  server could hand them the same address. To move to another address (e.g. `.101`), run `vm_setup.sh` with
+  `--mgmt-ip` **in the VirtualBox console window**: over SSH the script refuses, because the session
+  would drop half-way. Afterwards `ssh` to the new address once (to record its host key) and run
+  `defender deploy` again.
+* **User name.** Set `defender.vm.user` and `defender.vm.lab_dir` (`/home/<user>/cyberswarm-lab-v2`)
+  to your VM user.
 
 ## 5. Create the VM (once)
 
@@ -167,6 +199,14 @@ Optional: take a snapshot so the VM can be reset before each class:
 `VBoxManage snapshot CyberSwarm-Defender take clean-v2`.
 
 ## 9. Verify
+
+Without the other laptop, check the defender's software stack and the VM:
+
+```bash
+uv run --locked python -m pytest -q                      # unit tests
+uv run --locked python -m pytest -m local_llm -q -s      # real local LLM → defender agent → blackboard → logs → dashboard (no VM)
+uv run --locked python -m pytest -m defender_node -q     # this Mac's Ollama, the VM gate over SSH, VM isolation
+```
 
 With the cable connected to the powered-on attacker laptop (the lab NIC needs a link), run:
 

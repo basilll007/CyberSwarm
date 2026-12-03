@@ -55,7 +55,23 @@ The containers are `cyberswarm2-attacker1/2` (SSH on `127.0.0.1:2211/2212`), on 
 
 ## 4. The lab link (on demonstration day)
 
-Use the laptop's built-in Ethernet port, or a USB Ethernet adapter, with **one** cable straight to
+**Classroom link: the Android hotspot** (WIRELESS_PROPOSAL.md). The Wi-Fi adapter gets the lab address
+with no gateway and no DNS, only while the lab runs. Windows stores this per adapter, so revert it
+afterwards. In an **elevated** PowerShell:
+
+```powershell
+Set-NetIPInterface -InterfaceAlias "Wi-Fi" -Dhcp Disabled
+New-NetIPAddress -InterfaceAlias "Wi-Fi" -IPAddress 10.56.0.1 -PrefixLength 24
+Set-DnsClientServerAddress -InterfaceAlias "Wi-Fi" -ResetServerAddresses
+# afterwards:  Remove-NetIPAddress -InterfaceAlias "Wi-Fi" -IPAddress 10.56.0.1 -Confirm:$false
+#              Set-NetIPInterface -InterfaceAlias "Wi-Fi" -Dhcp Enabled
+```
+
+Join only the hotspot, and turn off "Connect automatically" for other known networks. Until the
+hotspot checks (WIRELESS_PROPOSAL.md §6) exist, the preflight refuses a connected Wi-Fi adapter. That
+is by design.
+
+**Fallback: Ethernet.** Use the laptop's built-in Ethernet port, or a USB Ethernet adapter, with **one** cable straight to
 the defender laptop's Ethernet adapter. Modern NICs do not need a crossover cable. An offline switch
 with nothing else plugged in also works.
 
@@ -74,7 +90,8 @@ needs to accept connections from the cable.
 
 ## 5. Go offline
 
-* Turn Wi-Fi **off** (Quick settings → Wi-Fi off, or airplane mode; the cable keeps working).
+* Hotspot: Wi-Fi joined **only** to the hotspot, with the static address above. Ethernet fallback:
+  Wi-Fi **off**.
 * Quit or disconnect every VPN or overlay network (corporate VPN, Tailscale, ZeroTier, WireGuard, …).
 * Unplug any other network cable.
 

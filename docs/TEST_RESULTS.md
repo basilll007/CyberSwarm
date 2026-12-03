@@ -86,7 +86,25 @@ After the fixes, the live `attacker_node` tests were re-run against the containe
 apart from the Ollama binding, which was fixed afterwards (§2). `attacker status` now reports "referee not
 contacted" while this laptop is online.
 
-## 6. Pending (needs the second physical computer)
+## 6. Real local LLM driving the defender stack (2026-12-03, Windows laptop)
+
+```
+uv run python -m pytest -m local_llm -q -s
+local LLM defender smoke: 3 LLM calls, 3 steps (detect_activity, read_service_log, read_service_log),
+0 no-op turns, mean latency 2.207 s
+1 passed
+```
+
+`llama3.2:3b` ran on this laptop's GPU. Each of the 3 calls returned a schema-valid decision. They
+were executed through the real defender gate code against the in-process lab service, recorded on
+the defender blackboard and in JSONL, and the dashboard rendered the run. This verifies the software
+stack only. The Mac (CPU inference) still needs the same test.
+
+`vm_setup.sh` lock-out guard (2026-12-03, `ubuntu:24.04` container): with `SSH_CONNECTION` set and
+a new `--mgmt-ip`, the script exits with "Nothing was changed". Without SSH, it continues to the
+normal checks.
+
+## 7. Pending (needs the second physical computer)
 
 * `-m defender_node` on the Intel Mac with the VM;
 * `-m two_node` on both laptops with the cable;

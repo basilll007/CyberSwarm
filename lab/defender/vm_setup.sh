@@ -62,10 +62,21 @@ valid_if "$MGMT_IF" || die "--mgmt-if is required"
   || die "--referee-port must be 1024-65535"
 case " 22 $LAB_PORTS 8099 " in *" $REFEREE_PORT "*) die "--referee-port collides with a lab port" ;; esac
 
+CURRENT_MGMT="$(ip -4 -o addr show dev "$MGMT_IF" 2>/dev/null | awk '{print $4}' | head -n1 || true)"
 if [ -z "$MGMT_IP" ]; then
-  MGMT_IP="$(ip -4 -o addr show dev "$MGMT_IF" 2>/dev/null | awk '{print $4}' | head -n1 || true)"
+  MGMT_IP="$CURRENT_MGMT"
 fi
 private_cidr "$MGMT_IP" || die "management address '$MGMT_IP' must be an RFC 1918 CIDR (use --mgmt-ip)"
+
+# Lock-out guard: changing the management address drops an SSH session in the middle of the script
+# (after netplan, before the firewall and sshd steps). sudo may strip SSH_CONNECTION, so also ask `who -m`.
+VIA_SSH=0
+if [ -n "${SSH_CONNECTION:-}" ] || who -m 2>/dev/null | grep -q '([0-9A-Fa-f.:]*)'; then VIA_SSH=1; fi
+if [ "$VIA_SSH" = 1 ] && [ "$DRY" = 0 ] && [ "${MGMT_IP%/*}" != "${CURRENT_MGMT%/*}" ]; then
+  die "you are connected over SSH and the management address would change from ${CURRENT_MGMT:-none} to $MGMT_IP;
+  the session would drop half-way. Run this in the VirtualBox console window instead, or keep the current
+  address by omitting --mgmt-ip. Nothing was changed."
+fi
 
 if [ "$SINGLE" = 1 ]; then
   LAB_IF="$MGMT_IF"
